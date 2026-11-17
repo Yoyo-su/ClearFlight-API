@@ -124,17 +124,35 @@ def main() -> int:
                 flush=True,
             )
             time.sleep(OUTAGE_RECHECK_S)
-    plan = schedule(airports, datetime.now(timezone.utc), args.hours)
+    # Resume: an airport needs len(LOCAL_HOURS) good snapshots in total; count those
+    # already in OUT and plan only the remainder, earliest slots first.
+    done: dict[str, int] = {}
+    if args.out.exists():
+        for line in args.out.read_text().splitlines():
+            row = json.loads(line)
+            if "error" not in row:
+                done[row["code"]] = done.get(row["code"], 0) + 1
+    need = {a.code: len(LOCAL_HOURS) - done.get(a.code, 0) for a in airports}
+    plan = []
+    for when, a in schedule(airports, datetime.now(timezone.utc), args.hours):
+        if need[a.code] > 0:
+            plan.append((when, a))
+            need[a.code] -= 1
+    print(
+        f"resume: {sum(1 for v in done.values() if v >= len(LOCAL_HOURS))} airports complete",
+        flush=True,
+    )
     print(f"{len(airports)} airports, {len(plan)} snapshots planned", flush=True)
     last = 0.0
     failures = 0
+    gap = MIN_GAP_S
     with httpx.Client(timeout=20, headers={"User-Agent": UA}) as client, args.out.open(
         "a"
     ) as out:
         for when, a in plan:
             wait = max(
                 (when - datetime.now(timezone.utc)).total_seconds(),
-                MIN_GAP_S - (time.monotonic() - last),
+                gap - (time.monotonic() - last),
             )
             if wait > 0:
                 time.sleep(wait)
@@ -148,10 +166,22 @@ def main() -> int:
                 r = client.get(
                     f"https://api.adsb.lol/v2/point/{a.latitude:.4f}/{a.longitude:.4f}/{RADIUS_NM}"
                 )
+                if (
+                    r.status_code == 429
+                ):  # rate limited: back off, and slow down for good
+                    gap = min(gap * 2, 60.0)
+                    retry = r.headers.get("Retry-After", "")
+                    time.sleep(float(retry) if retry.isdigit() else 60.0)
+                    print(
+                        f"{datetime.now(timezone.utc).isoformat()} 429; spacing now {gap:.0f} s",
+                        flush=True,
+                    )
                 r.raise_for_status()
                 row.update(measure(a, r.json()))
             except (httpx.HTTPError, ValueError) as e:
                 row["error"] = type(e).__name__
+                if isinstance(e, httpx.HTTPStatusError):
+                    row["status"] = e.response.status_code
             out.write(json.dumps(row) + "\n")
             out.flush()
             failures = failures + 1 if "error" in row else 0
