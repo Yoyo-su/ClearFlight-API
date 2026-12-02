@@ -154,8 +154,13 @@ class AdsbLol:
             try:
                 response = get(url, deadline, headers=self.headers, headers_only=(429,))
                 if response.status_code == 429:
-                    # adsb.lol's per-IP or per-key daily quota (resets 00:00 UTC).
-                    raise QuotaExhausted("daily_budget", self.retry_at(response))
+                    if self.daily_quota_used_up(response):
+                        # adsb.lol's per-IP or per-key daily quota (resets 00:00 UTC).
+                        raise QuotaExhausted("daily_budget", self.retry_at(response))
+                    # A short-term limit (or an unknown one): a brief pause, never
+                    # the all-day cooldown. At worst, a used-up daily quota
+                    # without the header costs one request a minute.
+                    raise MetarRateLimited(self.short_wait_s(response))
                 if response.status_code != 200:
                     raise MetarUpstreamError(f"http_{response.status_code}")
                 return self.parse(
@@ -171,6 +176,21 @@ class AdsbLol:
                     raise
                 time.sleep(BACKOFF_S + random.uniform(0, 0.25))
         raise error  # pragma: no cover
+
+    @staticmethod
+    def daily_quota_used_up(response: Reply) -> bool:
+        """True only when x-ratelimit-remaining reads 0 (e.g. "0" or "0, 0;w=86400")."""
+        raw = str(response.headers.get("x-ratelimit-remaining", ""))
+        first = raw.split(",")[0].split(";")[0].strip()
+        return first.isascii() and first.isdigit() and int(first) == 0
+
+    @staticmethod
+    def short_wait_s(response: Reply) -> float:
+        """Seconds to pause after a short-term 429: Retry-After (1-300 s), else 60."""
+        value = str(response.headers.get("retry-after", "")).strip()
+        if value.isascii() and value.isdigit() and 1 <= int(value) <= 300:
+            return float(value)
+        return 60.0
 
     @staticmethod
     def retry_at(response: Reply) -> datetime:
