@@ -91,13 +91,18 @@ class AdsbLol:
     name = "adsblol"
     display = "adsb.lol (ODbL 1.0)"
     attribution_url = "https://adsb.lol"
-    access = "keyless"
+    access = "keyless"  # "account" when ADSBLOL_API_KEY is set
     privacy_filter = "applied"
     needs_budget = False
     URL = "https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/{radius}"
 
     def __init__(self):
         self.limiter = RateLimiter(settings.ADSBLOL_RATE_LIMIT_PER_MINUTE)
+        key = settings.ADSBLOL_API_KEY
+        # The key is sent only as a request header; it never appears in URLs,
+        # errors, logs or API responses.
+        self.headers = {"x-api-key": key.get_secret_value()} if key else {}
+        self.access = "account" if key else "keyless"
 
     def fetch(self, area: Area, deadline: float) -> FeedResult:
         url = self.URL.format(
@@ -112,12 +117,15 @@ class AdsbLol:
             except MetarRateLimited as limited:
                 raise limited from error
             try:
-                response = get(url, deadline)
+                response = get(url, deadline, headers=self.headers)
                 if response.status_code == 429:
-                    raise MetarUpstreamError("http_429")
+                    # adsb.lol's per-IP or per-key daily quota (resets 00:00 UTC).
+                    raise QuotaExhausted("daily_budget", self.retry_at(response))
                 if response.status_code != 200:
                     raise MetarUpstreamError(f"http_{response.status_code}")
-                return self.parse(json_body(response), area, utc(time.time()))
+                return self.parse(
+                    json_body(response), area, utc(time.time()), self.access
+                )
             except (MetarTimeout, MetarUpstreamError) as e:
                 error = e
                 if (
@@ -130,7 +138,21 @@ class AdsbLol:
         raise error  # pragma: no cover
 
     @staticmethod
-    def parse(body, area: Area, fetched_at: datetime) -> FeedResult:
+    def retry_at(response: Reply) -> datetime:
+        """When the quota frees up: Retry-After, else the reset header, else 00:00 UTC."""
+        now = datetime.now(timezone.utc)
+        for header in ("retry-after", "x-ratelimit-reset"):
+            value = str(response.headers.get(header, "")).strip()
+            if value.isdigit() and 0 < int(value) <= 2 * 86400:
+                return now + timedelta(seconds=int(value))
+        return (now + timedelta(days=1)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+
+    @staticmethod
+    def parse(
+        body, area: Area, fetched_at: datetime, access: str = "keyless"
+    ) -> FeedResult:
         if not isinstance(body, dict) or not isinstance(body.get("ac"), list):
             raise MetarUpstreamError("invalid_response", "no aircraft list")
         now_ms = finite(body.get("now"), 0, 4102444800000)
@@ -150,7 +172,7 @@ class AdsbLol:
                 withheld=bool(flags & 12),  # PIA (4) or LADD (8)
                 type_code=ac.get("t") if isinstance(ac.get("t"), str) else None,
             )
-        return collector.result(AdsbLol.name, AdsbLol.access, fetched_at)
+        return collector.result(AdsbLol.name, access, fetched_at)
 
     @staticmethod
     def row(ac: dict, observed_at: datetime) -> dict | None:

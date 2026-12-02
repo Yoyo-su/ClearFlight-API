@@ -956,16 +956,89 @@ class TestAdsbLolFetch:
         with patch_http("GET", side_effect=replies), mock.patch("time.sleep"):
             assert len(AdsbLol().fetch(area("rjbb"), self.deadline()).targets) == 23
 
-    @pytest.mark.it("doesn't retry a 429 or a bad body")
+    @pytest.mark.it("doesn't retry a bad body or a 4xx")
     @pytest.mark.parametrize(
         "reply",
-        [FakeResponse(429), FakeResponse(body=ValueError("x")), FakeResponse(404)],
+        [FakeResponse(body=ValueError("x")), FakeResponse(404)],
     )
     def test_no_retry(self, reply):
         with patch_http("GET", return_value=reply) as get:
             with pytest.raises(MetarUpstreamError):
                 AdsbLol().fetch(area("rjbb"), self.deadline())
         assert get.call_count == 1
+
+    @pytest.mark.it(
+        "treats a 429 as the daily quota: quota_exhausted with a retry time, no retry"
+    )
+    @pytest.mark.parametrize(
+        "headers, seconds",
+        [
+            ({"retry-after": "120"}, 120),
+            ({"x-ratelimit-reset": "49142"}, 49142),
+            ({"retry-after": "soon", "x-ratelimit-reset": "600"}, 600),
+        ],
+    )
+    def test_quota(self, headers, seconds):
+        before = datetime.now(timezone.utc)
+        with patch_http("GET", return_value=FakeResponse(429, headers=headers)) as get:
+            with pytest.raises(QuotaExhausted) as raised:
+                AdsbLol().fetch(area("rjbb"), self.deadline())
+        assert get.call_count == 1 and raised.value.reason == "daily_budget"
+        delta = (raised.value.retry_at - before).total_seconds()
+        assert seconds - 5 <= delta <= seconds + 5
+
+    @pytest.mark.it("without usable headers, the quota frees up at the next 00:00 UTC")
+    def test_quota_midnight(self):
+        with patch_http("GET", return_value=FakeResponse(429)):
+            with pytest.raises(QuotaExhausted) as raised:
+                AdsbLol().fetch(area("rjbb"), self.deadline())
+        r = raised.value.retry_at
+        assert (r.hour, r.minute, r.second) == (0, 0, 0)
+        assert 0 < (r - datetime.now(timezone.utc)).total_seconds() <= 86400
+
+    @pytest.mark.it(
+        "sends no key header when no key is set, and reports keyless access"
+    )
+    def test_keyless(self):
+        with mock.patch.object(settings, "ADSBLOL_API_KEY", None):
+            adapter = AdsbLol()
+        with patch_http("GET", return_value=FakeResponse(body=adsblol("rjbb"))) as get:
+            result = adapter.fetch(area("rjbb"), self.deadline())
+        assert "x-api-key" not in (get.call_args.kwargs.get("headers") or {})
+        assert result.access == "keyless"
+
+    @pytest.mark.it(
+        "sends the key as x-api-key, never in the URL, and reports account access"
+    )
+    def test_key(self):
+        with mock.patch.object(settings, "ADSBLOL_API_KEY", SecretStr("k-123-secret")):
+            adapter = AdsbLol()
+        with patch_http("GET", return_value=FakeResponse(body=adsblol("rjbb"))) as get:
+            result = adapter.fetch(area("rjbb"), self.deadline())
+        assert get.call_args.kwargs["headers"]["x-api-key"] == "k-123-secret"
+        assert "k-123-secret" not in get.call_args.args[0]
+        assert result.access == "account"
+
+    @pytest.mark.it("never puts the key in an error, its repr or a log line")
+    def test_key_not_leaked(self, caplog):
+        with mock.patch.object(settings, "ADSBLOL_API_KEY", SecretStr("k-123-secret")):
+            adapter = AdsbLol()
+        for reply in (
+            FakeResponse(429),
+            FakeResponse(503),
+            FakeResponse(body=ValueError("x")),
+        ):
+            with patch_http("GET", side_effect=[reply, reply]), mock.patch(
+                "time.sleep"
+            ):
+                with pytest.raises(Exception) as raised:
+                    adapter.fetch(area("rjbb"), self.deadline())
+            assert (
+                "k-123-secret"
+                not in f"{raised.value!s} {raised.value!r} {raised.value.args}"
+            )
+        assert "k-123-secret" not in caplog.text
+        assert "k-123-secret" not in repr(settings.ADSBLOL_API_KEY or "")
 
     @pytest.mark.it("stops at the local rate cap without calling")
     def test_cap(self):
@@ -1868,3 +1941,35 @@ class TestTokenReasons:
             with pytest.raises(MetarUpstreamError) as e:
                 adapter.fetch(area("rjbb"), time.monotonic() + 20)
         assert e.value.reason == reason and not get.called
+
+
+@pytest.mark.describe("adsb.lol key and daily quota, end to end")
+class TestAdsbLolQuotaEndToEnd:
+    @pytest.mark.it(
+        "shows a 429 as quota_exhausted (daily_budget) with retry_at, and never leaks the key"
+    )
+    def test_quota_state(self, fake_redis, adsblol_settings, client):
+        with mock.patch.object(
+            settings, "ADSBLOL_API_KEY", SecretStr("k-123-secret")
+        ), patch_http(
+            "GET", return_value=FakeResponse(429, headers={"retry-after": "3600"})
+        ) as get:
+            response = client.get("/v1/airports/KIX/aircraft")
+        body = response.json()
+        assert response.status_code == 200
+        assert (body["data_status"], body["unavailable_reason"]) == (
+            "quota_exhausted",
+            "daily_budget",
+        )
+        assert body["retry_at"] is not None
+        assert get.call_args.kwargs["headers"]["x-api-key"] == "k-123-secret"
+        assert "k-123-secret" not in response.text
+
+    @pytest.mark.it("reports account access in the source block when a key is set")
+    def test_access_account(self, fake_redis, adsblol_settings, client):
+        with mock.patch.object(
+            settings, "ADSBLOL_API_KEY", SecretStr("k-123-secret")
+        ), patch_http("GET", return_value=FakeResponse(body=adsblol("rjbb"))):
+            body = client.get("/v1/airports/KIX/aircraft").json()
+        assert body["source"]["access"] == "account"
+        assert "k-123-secret" not in json.dumps(body)

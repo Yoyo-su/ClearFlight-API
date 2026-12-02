@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     POSITIONS_LOCK_LEASE_S: int = 40
     POSITIONS_COVERAGE_TTL: int = 86400  # C6: coverage evidence lasts 24 h
     ADSBLOL_RATE_LIMIT_PER_MINUTE: int = 30
+    # Optional adsb.lol API key, sent as x-api-key. Keyless use is limited to
+    # 500 requests a day per IP; an ad-hoc key allows 1,000 (adsb.lol docs).
+    ADSBLOL_API_KEY: SecretStr | None = None
     # OpenSky is for development/educational use only (P4); it runs only when
     # this is true. CF-006 checks it is false unless a written licence exists.
     OPENSKY_EDUCATIONAL_USE: bool = False
@@ -61,6 +64,7 @@ class Settings(BaseSettings):
         "OPENSKY_CLIENT_ID",
         "OPENSKY_CLIENT_SECRET",
         "OPENSKY_DAILY_CREDIT_BUDGET",
+        "ADSBLOL_API_KEY",
         mode="before",
     )
     @classmethod
