@@ -109,6 +109,7 @@ export function useAirportData<T>(
     // (interval, resume or manual), except the scheduled retry at that time.
     let holdUntil = 0;
     let holdTimer: number | null = null;
+    let inFlight = false; // the latest request hasn't answered yet
     const timers = new Set<number>();
     const canRun = () =>
       !gated || (activeRef.current && document.visibilityState === "visible");
@@ -116,6 +117,9 @@ export function useAirportData<T>(
     /** user: an explicit Refresh/Retry click, which may go before Retry-After. */
     const request = (mode: Mode, user = false) => {
       const wait = holdUntil - Date.now();
+      // An automatic poll never cancels a request that's still running (it
+      // could be the recovery after a Retry-After); the next tick picks up.
+      if (!user && mode === "refresh" && inFlight) return;
       if (!user && mode !== "retry" && mode !== "initial" && wait > 0) {
         // Defer to the deadline (once), keeping the most important mode.
         if (pending === null || PRIORITY[mode] > PRIORITY[pending])
@@ -171,11 +175,14 @@ export function useAirportData<T>(
       }
       let result: ApiResult<T>;
       try {
+        inFlight = true;
         result = await fetcher(code, controller.signal);
       } catch (error) {
+        if (id === requestId) inFlight = false;
         if (isAbort(error)) return;
         result = { kind: "network" };
       }
+      if (id === requestId) inFlight = false;
       if (disposed || id !== requestId) return; // a newer request or another airport owns the page
       lastFetchRef.current = Date.now();
       if (result.kind === "ok") {
