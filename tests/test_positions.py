@@ -1973,3 +1973,160 @@ class TestAdsbLolQuotaEndToEnd:
             body = client.get("/v1/airports/KIX/aircraft").json()
         assert body["source"]["access"] == "account"
         assert "k-123-secret" not in json.dumps(body)
+
+
+@pytest.mark.describe("adsb.lol key: review round 1 fixes")
+class TestAdsbLolKeyHardening:
+    def deadline(self, seconds=20):
+        return time.monotonic() + seconds
+
+    @pytest.mark.it(
+        "strips the key; drops one with spaces or non-ASCII, warning without the value"
+    )
+    @pytest.mark.parametrize(
+        "raw, kept",
+        [
+            ("  k-123-secret \n", "k-123-secret"),
+            ("k-123 secret", None),
+            ("k-123-sécret", None),
+            ("   ", None),
+        ],
+    )
+    def test_config(self, raw, kept, caplog):
+        from app.core.config import Settings
+
+        with caplog.at_level(logging.WARNING):
+            value = Settings(
+                _env_file=None,
+                ADSBLOL_API_KEY=raw,
+                AVIATIONSTACK_API_KEY="a",
+                WEATHERSTACK_API_KEY="w",
+            ).ADSBLOL_API_KEY
+        assert (value.get_secret_value() if value else None) == kept
+        assert "k-123" not in caplog.text and "sécret" not in caplog.text
+
+    @pytest.mark.it("drops a header-quoting transport error's message and chain")
+    def test_local_protocol_error(self):
+        def boom(*args, **kwargs):
+            raise httpx.LocalProtocolError("Illegal header value b'k-123 secret '")
+
+        with patch_http("GET", side_effect=boom):
+            with pytest.raises(MetarUpstreamError) as raised:
+                AdsbLol().fetch(area("rjbb"), self.deadline())
+        error = raised.value
+        assert "k-123" not in f"{error!s} {error!r} {error.args}"
+        assert error.__cause__ is None and error.__suppress_context__
+
+    @pytest.mark.it("classifies a 429 from its headers even if its body stalls")
+    def test_429_stalled_body(self):
+        reply = FakeResponse(429, headers={"retry-after": "60"}, chunks=[30])
+        started = time.monotonic()
+        with patch_http("GET", return_value=reply):
+            with pytest.raises(QuotaExhausted):
+                AdsbLol().fetch(area("rjbb"), self.deadline(5))
+        assert time.monotonic() - started < 3
+
+    @pytest.mark.it(
+        "parses reset times defensively: ASCII delays, Retry-After dates, bounded"
+    )
+    def test_delay_or_date(self):
+        from app.services.positions_providers import delay_or_date
+
+        now = datetime(2026, 12, 2, 4, 0, tzinfo=UTC)
+        assert delay_or_date("120", now, True) == now + timedelta(seconds=120)
+        assert delay_or_date("²", now, True) is None  # passes isdigit(), not int()
+        assert delay_or_date("99999999", now, True) is None  # too long
+        assert (
+            delay_or_date("0", now, True) is None
+            and delay_or_date("200000", now, True) is None
+        )
+        assert delay_or_date(
+            "Wed, 02 Dec 2026 05:00:00 GMT", now, True
+        ) == now + timedelta(hours=1)
+        assert (
+            delay_or_date("Wed, 02 Dec 2026 05:00:00 GMT", now, False) is None
+        )  # reset header: seconds only
+        assert delay_or_date("Tue, 01 Dec 2026 05:00:00 GMT", now, True) is None  # past
+        assert delay_or_date("not a date", now, True) is None
+
+    @pytest.mark.it("never turns an odd Retry-After into a 500")
+    def test_odd_header(self):
+        with patch_http(
+            "GET",
+            return_value=FakeResponse(
+                429, headers=[(b"retry-after", "²".encode("latin-1"))]
+            ),
+        ):
+            with pytest.raises(QuotaExhausted) as raised:
+                AdsbLol().fetch(area("rjbb"), self.deadline())
+        assert raised.value.retry_at.hour == 0  # fell back to 00:00 UTC
+
+    @pytest.mark.it(
+        "after a quota 429, other airports and viewers don't call adsb.lol until the reset"
+    )
+    def test_cooldown(self, fake_redis, adsblol_settings, client):
+        with patch_http(
+            "GET", return_value=FakeResponse(429, headers={"retry-after": "3600"})
+        ) as get:
+            first = client.get("/v1/airports/KIX/aircraft").json()
+            second = client.get("/v1/airports/JFK/aircraft").json()
+        assert get.call_count == 1
+        assert (
+            second["data_status"] == "quota_exhausted"
+            and second["retry_at"] == first["retry_at"]
+        )
+        keys = [k for k in fake_redis.keys("positions:quota:*")]
+        assert keys == ["positions:quota:adsblol:keyless"]
+        assert 3500 < fake_redis.ttl(keys[0]) <= 3600
+
+    @pytest.mark.it(
+        "calls again once the cooldown has passed, and serves fresh cache during it"
+    )
+    def test_cooldown_ends(self, fake_redis, adsblol_settings, client):
+        past = (datetime.now(UTC) - timedelta(seconds=5)).isoformat()
+        fake_redis.set("positions:quota:adsblol:keyless", past)
+        with patch_http("GET", return_value=FakeResponse(body=adsblol("rjbb"))) as get:
+            assert (
+                client.get("/v1/airports/KIX/aircraft").json()["data_status"]
+                != "quota_exhausted"  # the old recording is stale: coverage_unknown
+            )
+        assert get.call_count == 1
+        future = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+        fake_redis.set("positions:quota:adsblol:keyless", future)
+        with patch_http("GET") as get:
+            assert (
+                client.get("/v1/airports/KIX/aircraft").json()["data_status"]
+                != "quota_exhausted"  # the old recording is stale: coverage_unknown
+            )  # cached
+        assert not get.called
+
+    @pytest.mark.it("scopes the cooldown by access type and never stores the key")
+    def test_cooldown_scope(self, fake_redis, adsblol_settings, client):
+        with mock.patch.object(
+            settings, "ADSBLOL_API_KEY", SecretStr("k-123-secret")
+        ), patch_http(
+            "GET", return_value=FakeResponse(429, headers={"retry-after": "600"})
+        ):
+            client.get("/v1/airports/KIX/aircraft")
+        assert fake_redis.keys("positions:quota:*") == [
+            "positions:quota:adsblol:account"
+        ]
+        assert not any(
+            "k-123" in (fake_redis.get(k) or "") + k for k in fake_redis.keys("*")
+        )
+
+    @pytest.mark.it("a failed settings validation never prints secret values")
+    def test_settings_error_hides_input(self):
+        import pydantic
+
+        from app.core.config import Settings
+
+        with pytest.raises(pydantic.ValidationError) as raised:
+            Settings(
+                _env_file=None,
+                ADSBLOL_API_KEY="k-123-secret",
+                OPENSKY_CLIENT_SECRET="very-secret-value",
+            )
+        assert "k-123-secret" not in str(
+            raised.value
+        ) and "very-secret-value" not in str(raised.value)

@@ -23,6 +23,7 @@ services:
       # Live positions (CF-009). OpenSky is development/educational use only:
       # it runs only with OPENSKY_EDUCATIONAL_USE=true (licence gate, plan §8).
       POSITIONS_PROVIDER: "${POSITIONS_PROVIDER:-adsblol}"
+      ADSBLOL_API_KEY: ${ADSBLOL_API_KEY:-}
       OPENSKY_EDUCATIONAL_USE: "${OPENSKY_EDUCATIONAL_USE:-false}"
       OPENSKY_CLIENT_ID: ${OPENSKY_CLIENT_ID:-}
       OPENSKY_CLIENT_SECRET: ${OPENSKY_CLIENT_SECRET:-}

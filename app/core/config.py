@@ -1,3 +1,4 @@
+import logging
 from typing import Literal
 
 from pydantic import ConfigDict, SecretStr, field_validator
@@ -64,7 +65,6 @@ class Settings(BaseSettings):
         "OPENSKY_CLIENT_ID",
         "OPENSKY_CLIENT_SECRET",
         "OPENSKY_DAILY_CREDIT_BUDGET",
-        "ADSBLOL_API_KEY",
         mode="before",
     )
     @classmethod
@@ -72,8 +72,32 @@ class Settings(BaseSettings):
         # Docker Compose passes unset variables as empty strings.
         return None if isinstance(value, str) and not value.strip() else value
 
+    @field_validator("ADSBLOL_API_KEY", mode="before")
+    @classmethod
+    def clean_adsblol_key(cls, value):
+        """Strip the key; drop it (keyless) if it isn't printable ASCII.
+
+        A header value with spaces or control characters would make the HTTP
+        library raise an error that quotes it, so it's refused here, with a
+        warning that never includes the value.
+        """
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        if not value:
+            return None
+        if not all("!" <= ch <= "~" for ch in value):
+            logging.getLogger(__name__).warning(
+                "ADSBLOL_API_KEY ignored: it contains spaces or non-ASCII characters"
+            )
+            return None
+        return value
+
     # App config
-    model_config = ConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: a failed validation must never print secrets.
+    model_config = ConfigDict(
+        env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
 
 settings = Settings()

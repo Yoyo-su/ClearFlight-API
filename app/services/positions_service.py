@@ -1,7 +1,7 @@
 import json
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import redis
 
@@ -75,8 +75,9 @@ def get_positions(code: str, area: Area) -> tuple[FeedResult, bool, object]:
     client = cache.redis_client
     try:
         cached = read_cached(client, cache_key)
+        cooldown = None if cached is not None else read_cooldown(client, provider)
         lock = Lock(client, lock_key, settings.POSITIONS_LOCK_LEASE_S)
-        acquired = cached is None and lock.acquire()
+        acquired = cached is None and cooldown is None and lock.acquire()
     except redis.RedisError as e:
         if provider.needs_budget:  # a hard quota: fail closed
             raise QuotaExhausted("budget_unavailable", None) from e
@@ -84,6 +85,11 @@ def get_positions(code: str, area: Area) -> tuple[FeedResult, bool, object]:
         return provider.fetch(area, deadline()), False, provider
     if cached is not None:
         return cached, has_evidence(client, coverage_key), provider
+    if cooldown is not None:
+        # A daily quota is used up for this provider and access: don't call it
+        # again until it resets (any airport, any viewer).
+        movements.record_failed_poll(client, provider.name, code, "quota_exhausted")
+        raise QuotaExhausted("daily_budget", cooldown)
     if not acquired:
         return (
             wait_for(client, cache_key, lock_key),
@@ -111,6 +117,8 @@ def get_positions(code: str, area: Area) -> tuple[FeedResult, bool, object]:
         raise failure from e
     except FAILURES as e:
         publish_failure(client, cache_key, e, lock.token)
+        if isinstance(e, QuotaExhausted) and e.reason == "daily_budget" and e.retry_at:
+            set_cooldown(client, provider, e.retry_at)
         movements.record_failed_poll(client, provider.name, code, failed_poll_reason(e))
         raise
     except Exception:
@@ -126,6 +134,37 @@ def get_positions(code: str, area: Area) -> tuple[FeedResult, bool, object]:
 
 
 FAILURES = (QuotaExhausted, MetarTimeout, MetarUpstreamError, MetarRateLimited)
+MAX_COOLDOWN_S = 2 * 86400
+
+
+def cooldown_key(provider) -> str:
+    """One cooldown per provider and access type (never the key itself)."""
+    return f"positions:quota:{provider.name}:{provider.access}"
+
+
+def read_cooldown(client, provider) -> datetime | None:
+    """When a recorded daily-quota cooldown ends, or None if there isn't one."""
+    raw = client.get(cooldown_key(provider))
+    if not raw:
+        return None
+    try:
+        until = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return until if until > datetime.now(timezone.utc) else None
+
+
+def set_cooldown(client, provider, until: datetime) -> None:
+    """Record a used-up daily quota until it resets (bounded; never raises)."""
+    seconds = int((until - datetime.now(timezone.utc)).total_seconds())
+    if seconds <= 0:
+        return
+    try:
+        client.set(
+            cooldown_key(provider), until.isoformat(), ex=min(seconds, MAX_COOLDOWN_S)
+        )
+    except redis.RedisError:
+        logger.warning("Couldn't record the %s quota cooldown", provider.name)
 
 
 def failed_poll_reason(error: Exception) -> str:

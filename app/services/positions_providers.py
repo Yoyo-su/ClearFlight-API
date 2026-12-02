@@ -4,6 +4,7 @@ import random
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 import redis
 
@@ -87,6 +88,28 @@ def retryable(error: Exception) -> bool:
     )
 
 
+MAX_QUOTA_WAIT = timedelta(days=2)
+
+
+def delay_or_date(value: str, now: datetime, allow_date: bool) -> datetime | None:
+    """A header's reset time: ASCII delay seconds, or (Retry-After only) an
+    HTTP date; None if unusable or not within (now, now + 2 days]."""
+    value = value.strip()
+    when = None
+    if value.isascii() and value.isdigit() and len(value) <= 7:
+        when = now + timedelta(seconds=int(value))
+    elif allow_date and value:
+        try:
+            parsed = parsedate_to_datetime(value)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            parsed = None
+        if parsed is not None and parsed.tzinfo is not None:
+            when = parsed.astimezone(timezone.utc)
+    if when is None or not (now < when <= now + MAX_QUOTA_WAIT):
+        return None
+    return when
+
+
 class AdsbLol:
     name = "adsblol"
     display = "adsb.lol (ODbL 1.0)"
@@ -117,7 +140,7 @@ class AdsbLol:
             except MetarRateLimited as limited:
                 raise limited from error
             try:
-                response = get(url, deadline, headers=self.headers)
+                response = get(url, deadline, headers=self.headers, headers_only=(429,))
                 if response.status_code == 429:
                     # adsb.lol's per-IP or per-key daily quota (resets 00:00 UTC).
                     raise QuotaExhausted("daily_budget", self.retry_at(response))
@@ -142,9 +165,11 @@ class AdsbLol:
         """When the quota frees up: Retry-After, else the reset header, else 00:00 UTC."""
         now = datetime.now(timezone.utc)
         for header in ("retry-after", "x-ratelimit-reset"):
-            value = str(response.headers.get(header, "")).strip()
-            if value.isdigit() and 0 < int(value) <= 2 * 86400:
-                return now + timedelta(seconds=int(value))
+            when = delay_or_date(
+                str(response.headers.get(header, "")), now, header == "retry-after"
+            )
+            if when is not None:
+                return when
         return (now + timedelta(days=1)).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
