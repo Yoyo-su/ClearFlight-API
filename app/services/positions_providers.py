@@ -2,6 +2,7 @@ import hashlib
 import logging
 import math
 import random
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -90,6 +91,10 @@ def retryable(error: Exception) -> bool:
 
 
 MAX_QUOTA_WAIT = timedelta(days=2)
+# One x-ratelimit-remaining entry: "N" or "N;w=SECONDS" (ASCII digits, <= 9).
+QUOTA_ENTRY = re.compile(
+    r"[ \t]*([0-9]{1,9})[ \t]*(?:;[ \t]*w[ \t]*=[ \t]*([0-9]{1,9})[ \t]*)?"
+)
 
 
 def delay_or_date(value: str, now: datetime, allow_date: bool) -> datetime | None:
@@ -188,19 +193,14 @@ class AdsbLol:
         """
         entries = []
         for part in str(response.headers.get("x-ratelimit-remaining", "")).split(","):
-            fields = [f.strip(" \t") for f in part.split(";")]
-            value = fields[0]
-            if not (value.isascii() and value.isdigit() and len(value) <= 9):
-                return False  # malformed: never the daily quota
-            window = None
-            for f in fields[1:]:
-                name, _, w = f.partition("=")
-                if name.strip(" \t") == "w":
-                    w = w.strip(" \t")
-                    if not (w.isascii() and w.isdigit() and len(w) <= 9):
-                        return False
-                    window = int(w)
-            entries.append((int(value), window))
+            # Strict grammar: digits, optionally ";w=" digits; only space and tab
+            # around tokens. Anything else (duplicate or unknown parameters,
+            # empty parts, other whitespace) makes the header unusable.
+            match = QUOTA_ENTRY.fullmatch(part)
+            if match is None:
+                return False
+            value, window = match.group(1), match.group(2)
+            entries.append((int(value), int(window) if window is not None else None))
         daily = [v for v, w in entries if w == 86400]
         if daily:
             return all(v == 0 for v in daily)
@@ -210,13 +210,10 @@ class AdsbLol:
     def short_wait_s(response: Reply) -> float:
         """Seconds to pause after a short-term 429: Retry-After (1-300 s), else 60."""
         value = str(response.headers.get("retry-after", "")).strip(" \t")
-        if (
-            value.isascii()
-            and value.isdigit()
-            and len(value) <= 3
-            and 1 <= int(value) <= 300
-        ):
-            return float(value)
+        if value.isascii() and value.isdigit():
+            significant = value.lstrip("0")  # "0030" is 30; bound before int()
+            if 1 <= len(significant) <= 3 and 1 <= int(significant) <= 300:
+                return float(significant)
         return 60.0
 
     @staticmethod

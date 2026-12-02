@@ -2320,6 +2320,14 @@ class TestAdsbLolShortTerm429:
             ("\xa00", False),
             pytest.param("5" * 5000, False, id="5000-digit-value"),
             pytest.param("0;w=" + "9" * 5000, False, id="5000-digit-window"),
+            # review round 2: strict grammar, never a permissive read
+            ("0;w=60;w=86400", False),
+            ("0;", False),
+            ("0;\xa0w=60", False),
+            ("0;x=1", False),
+            ("0,", False),
+            (" 0 ;\tw = 86400 ", True),
+            ("489;w=60,0;w=86400", True),
         ],
     )
     def test_daily_quota_used_up(self, remaining, used_up):
@@ -2347,6 +2355,8 @@ class TestAdsbLolShortTerm429:
                 "9" * 5000, 60.0, id="5000-digits"
             ),  # no ValueError from int()
             (" 30\t", 30.0),
+            ("0030", 30.0),
+            ("000", 60.0),
         ],
     )
     def test_short_wait(self, value, seconds):

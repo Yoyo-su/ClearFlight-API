@@ -659,3 +659,25 @@ describe("live map: movements states and labels (CF-011)", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("live map: server Retry-After (adsb.lol short-term limit)", () => {
+  it("doesn't poll aircraft again before the server's Retry-After, then retries", async () => {
+    const limited = {
+      ...fixture("error-503-busy"),
+      headers: { "Retry-After": "120" },
+    } as Route;
+    const replies: Route[] = [limited, fixture("aircraft-egll-available")];
+    layers.aircraft = () =>
+      replies.shift() ?? fixture("aircraft-egll-available");
+    const fetch = await renderMap();
+    await setOnScreen(true);
+    await settle();
+    expect(calls(fetch, "/aircraft")).toBe(1);
+    await settle(31_000); // the 30 s interval fires: held until Retry-After
+    expect(calls(fetch, "/aircraft")).toBe(1);
+    await settle(87_000); // about 118 s: three interval ticks held
+    expect(calls(fetch, "/aircraft")).toBe(1);
+    await settle(3_000); // past 120 s: the retry, then polling resumes
+    expect(calls(fetch, "/aircraft")).toBeGreaterThanOrEqual(2);
+  });
+});
