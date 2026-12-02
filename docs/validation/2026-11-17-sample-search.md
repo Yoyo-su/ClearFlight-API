@@ -30,8 +30,11 @@ Keyed official APIs worth a one-time registration by the owner, if the keyless s
 | ENBR | 2026-12-02 09:0x | 4 | 1.00 | 0.00 | 1.2 | 0.50 | Avinor |
 | ENVA | 2026-12-02 09:0x | 2 | 1.00 | 0.00 | 0.7 | 0.00 | Avinor |
 | RJBB (from the P5 hour) | 2026-11-16 00:00 | 68 | 0.91 | 0.09 | 7.1 | 0.98 | none automated |
+| KJFK | 2026-12-02 22:00 | 13 | 0.69 | 0.08 | 27.4 | 0.77 | JFK tracker (page capture) |
+| KJFK (from the P5 hour) | 2026-11-15 22:00 | 69 | 0.99 | n/a | 24.4 | 0.92 | JFK tracker |
 
 - **VHHH:** a class D candidate (runway dropouts), with identity coverage well over 80% and a keyless official board.
+- **KJFK:** a single 15-min probe (13 movements) differs a lot from the recorded hour (observed 0.69 vs 0.99, callsigns 0.77 vs 0.92). **Single short probes are too noisy to classify an airport.** Classification needs several probes per airport on different days, with intervals reported, before the §5 thresholds are set.
 - **Norwegian airports:** too few movements in 15 min mid-morning to judge. Re-probe at a busy bank before deciding; the callsign mix may fall below 80%.
 
 **adsb.lol short-term limit:** a probe at about 14 requests a minute got a 429 after 10 requests while 489 of the 500 daily requests remained. At about 8 a minute, none. Its headers weren't captured that time; the probe now logs them.
