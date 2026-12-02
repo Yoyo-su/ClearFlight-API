@@ -19,4 +19,19 @@
 Keyed official APIs worth a one-time registration by the owner, if the keyless sources don't fill the classes: Schiphol Public Flight API, Swedavia, Finavia. They haven't been dry-run; their details will be checked on their own pages first.
 
 ## Screen and probe results
-(pending adsb.lol)
+**Screen (2026-11-17/18), stopped at adsb.lol's keyless quota** (500 requests a day per IP, which wasn't known when the screen was planned; SHRIKE lesson): 1,098 good snapshots, one each for 906 of 1,152 airports. Single 10 nm snapshots proved noisy and are used for triage only.
+
+**Probes** (`scripts/p5_probe.py`, 15 min, 30 polls, 25 nm, as the app polls; measures from `scripts/p5_classify.py`):
+
+| Airport | When (UTC) | Movements | Observed | Multi-poll inferred | Ground fixes/poll | Flight-number callsigns | Board source |
+|---|---|---|---|---|---|---|---|
+| VHHH | 2026-12-02 09:0x | 16 | 0.81 | 0.12 | 13.5 | 0.94 | HKIA (keyless) |
+| ENGM | 2026-12-02 09:0x | 6 | 1.00 | 0.00 | 2.2 | 0.50 | Avinor |
+| ENBR | 2026-12-02 09:0x | 4 | 1.00 | 0.00 | 1.2 | 0.50 | Avinor |
+| ENVA | 2026-12-02 09:0x | 2 | 1.00 | 0.00 | 0.7 | 0.00 | Avinor |
+| RJBB (from the P5 hour) | 2026-11-16 00:00 | 68 | 0.91 | 0.09 | 7.1 | 0.98 | none automated |
+
+- **VHHH:** a class D candidate (runway dropouts), with identity coverage well over 80% and a keyless official board.
+- **Norwegian airports:** too few movements in 15 min mid-morning to judge. Re-probe at a busy bank before deciding; the callsign mix may fall below 80%.
+
+**adsb.lol short-term limit:** a probe at about 14 requests a minute got a 429 after 10 requests while 489 of the 500 daily requests remained. At about 8 a minute, none. Its headers weren't captured that time; the probe now logs them.
