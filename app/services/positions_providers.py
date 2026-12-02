@@ -179,16 +179,43 @@ class AdsbLol:
 
     @staticmethod
     def daily_quota_used_up(response: Reply) -> bool:
-        """True only when x-ratelimit-remaining reads 0 (e.g. "0" or "0, 0;w=86400")."""
-        raw = str(response.headers.get("x-ratelimit-remaining", ""))
-        first = raw.split(",")[0].split(";")[0].strip()
-        return first.isascii() and first.isdigit() and int(first) == 0
+        """True only when x-ratelimit-remaining clearly says the daily quota is 0.
+
+        The header lists entries "N" or "N;w=SECONDS". The daily window's
+        entry (w=86400) decides when present. Otherwise only a single bare
+        entry counts. Anything malformed or ambiguous is treated as a
+        short-term limit, never as the all-day quota.
+        """
+        entries = []
+        for part in str(response.headers.get("x-ratelimit-remaining", "")).split(","):
+            fields = [f.strip(" \t") for f in part.split(";")]
+            value = fields[0]
+            if not (value.isascii() and value.isdigit() and len(value) <= 9):
+                return False  # malformed: never the daily quota
+            window = None
+            for f in fields[1:]:
+                name, _, w = f.partition("=")
+                if name.strip(" \t") == "w":
+                    w = w.strip(" \t")
+                    if not (w.isascii() and w.isdigit() and len(w) <= 9):
+                        return False
+                    window = int(w)
+            entries.append((int(value), window))
+        daily = [v for v, w in entries if w == 86400]
+        if daily:
+            return all(v == 0 for v in daily)
+        return len(entries) == 1 and entries[0] == (0, None)
 
     @staticmethod
     def short_wait_s(response: Reply) -> float:
         """Seconds to pause after a short-term 429: Retry-After (1-300 s), else 60."""
-        value = str(response.headers.get("retry-after", "")).strip()
-        if value.isascii() and value.isdigit() and 1 <= int(value) <= 300:
+        value = str(response.headers.get("retry-after", "")).strip(" \t")
+        if (
+            value.isascii()
+            and value.isdigit()
+            and len(value) <= 3
+            and 1 <= int(value) <= 300
+        ):
             return float(value)
         return 60.0
 

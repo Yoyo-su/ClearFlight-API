@@ -22,6 +22,7 @@ Locked pilot decisions live in [development-plan.md §1](development-plan.md) an
   - An optional `ADSBLOL_API_KEY` is sent only as `x-api-key`. A 429 becomes `quota_exhausted` / `daily_budget`, and starts a shared cooldown until the reset, scoped per key by a one-way fingerprint.
   - **Every instance sharing Redis uses the same key.** A rotation switches all instances together.
   - The gap left during a mixed-key rotation is accepted: a request can get the other key's quota error for up to 5 s, after which it fetches again.
+- **Amended 2026-12-02:** not every 429 is the daily quota. adsb.lol also has a short-term limit; a probe got a 429 after 10 quick requests with 489 of 500 daily requests left. Only a 429 whose `x-ratelimit-remaining` clearly shows the daily window at 0 starts the cooldown. The `w=86400` entry decides, or a single bare `0`. Any other 429 is a 503 `rate_limited` with `Retry-After` (1–300 s, else 60 s) and no cooldown.
 - **Why:** adsb.lol limits keyless use to 500 requests a day per IP. The cooldown property failed review twice after fixes (SHRIKE S2). Its root cause is that fetch locks and failure notes are per airport while quotas are per key. Per-key coordination was offered and not chosen: the app runs one instance.
 - **Alternatives considered:** coordinate locks and failure notes per key (more Redis keys, possible duplicate fetches during a rotation, a new review round).
 - **Source:** branch `feat/adsblol-api-key`; Codex review packet `clearflight-adsblol-key` (rounds 1–3)
