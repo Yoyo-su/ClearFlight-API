@@ -2118,12 +2118,17 @@ class TestAdsbLolKeyHardening:
         )
 
     @pytest.mark.it("a failed settings validation never prints secret values")
-    def test_settings_error_hides_input(self):
+    def test_settings_error_hides_input(self, monkeypatch):
         import pydantic
 
         from app.core.config import Settings
 
         with pytest.raises(pydantic.ValidationError) as raised:
+            # A missing required field makes Pydantic report the whole input,
+            # secrets included, unless hidden. CI sets the required keys in
+            # its environment, so remove them here for a deterministic error.
+            monkeypatch.delenv("AVIATIONSTACK_API_KEY", raising=False)
+            monkeypatch.delenv("WEATHERSTACK_API_KEY", raising=False)
             Settings(
                 _env_file=None,
                 ADSBLOL_API_KEY="k-123-secret",
