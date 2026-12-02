@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import math
 import random
@@ -104,7 +105,10 @@ def delay_or_date(value: str, now: datetime, allow_date: bool) -> datetime | Non
         except (TypeError, ValueError, IndexError, OverflowError):
             parsed = None
         if parsed is not None and parsed.tzinfo is not None:
-            when = parsed.astimezone(timezone.utc)
+            try:
+                when = parsed.astimezone(timezone.utc)
+            except (OverflowError, ValueError):
+                when = None
     if when is None or not (now < when <= now + MAX_QUOTA_WAIT):
         return None
     return when
@@ -126,6 +130,14 @@ class AdsbLol:
         # errors, logs or API responses.
         self.headers = {"x-api-key": key.get_secret_value()} if key else {}
         self.access = "account" if key else "keyless"
+        # Daily-quota cooldown scope: per key (a short one-way fingerprint, so a
+        # rotated key starts fresh) or keyless. OpenSky has no scope: it keeps
+        # its own credit budget.
+        self.quota_scope = (
+            "key-" + hashlib.sha256(key.get_secret_value().encode()).hexdigest()[:12]
+            if key
+            else "keyless"
+        )
 
     def fetch(self, area: Area, deadline: float) -> FeedResult:
         url = self.URL.format(

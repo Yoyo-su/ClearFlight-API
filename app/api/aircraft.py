@@ -50,7 +50,7 @@ def aircraft_query(code: str) -> dict:
             "provider": provider.name,
             "name": provider.display,
             "attribution_url": provider.attribution_url,
-            "access": provider.access,
+            "access": result.access,  # how this result was fetched (cache-safe)
             "privacy_filter": provider.privacy_filter,
         },
         "observed_at": shown.observed_at,

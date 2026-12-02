@@ -81,6 +81,8 @@ class Settings(BaseSettings):
         library raise an error that quotes it, so it's refused here, with a
         warning that never includes the value.
         """
+        if isinstance(value, SecretStr):  # programmatic callers: normalise too
+            value = value.get_secret_value()
         if not isinstance(value, str):
             return value
         value = value.strip()
