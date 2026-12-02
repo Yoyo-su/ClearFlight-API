@@ -65,6 +65,7 @@ def main() -> int:
         (args.out / a.code).mkdir(parents=True, exist_ok=True)
     spacing = INTERVAL_S / len(airports)
     start = time.monotonic()
+    slowdowns = 0
     with httpx.Client(timeout=20, headers=headers) as client:
         for i in range(polls):
             for j, a in enumerate(airports):
@@ -75,18 +76,40 @@ def main() -> int:
                 try:
                     r = client.get(url)
                     if r.status_code == 429:
-                        print(
-                            f"{stamp} 429 at {a.code}: quota used up; stopping all probes",
-                            flush=True,
+                        info = {
+                            k: v
+                            for k, v in r.headers.items()
+                            if "ratelimit" in k.lower() or k.lower() == "retry-after"
+                        }
+                        print(f"{stamp} 429 at {a.code}: {info}", flush=True)
+                        remaining = (
+                            str(r.headers.get("x-ratelimit-remaining", ""))
+                            .split(",")[0]
+                            .strip()
                         )
-                        return 3
+                        if remaining in ("", "0"):
+                            print(
+                                "daily quota used up (or unknown); stopping all probes",
+                                flush=True,
+                            )
+                            return 3
+                        # A short-term limit: wait it out and slow down for good.
+                        retry = str(r.headers.get("retry-after", "")).strip()
+                        time.sleep(
+                            int(retry)
+                            if retry.isascii() and retry.isdigit() and int(retry) <= 300
+                            else 60
+                        )
+                        slowdowns += 1
+                        start += 2 * INTERVAL_S  # shift the schedule after the pause
+                        raise httpx.HTTPError("short-term 429")
                     r.raise_for_status()
                     body = r.json()
                     (args.out / a.code / f"{stamp}.json").write_text(json.dumps(body))
                 except (httpx.HTTPError, ValueError) as e:
                     with (args.out / a.code / "failures.log").open("a") as log:
                         log.write(f"{stamp} fetch-failed {type(e).__name__}\n")
-    print("done", flush=True)
+    print(f"done ({slowdowns} short-term 429s)", flush=True)
     return 0
 
 
