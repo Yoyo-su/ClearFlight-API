@@ -1,9 +1,11 @@
+import hashlib
 import logging
 import math
 import random
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 import redis
 
@@ -87,17 +89,55 @@ def retryable(error: Exception) -> bool:
     )
 
 
+MAX_QUOTA_WAIT = timedelta(days=2)
+
+
+def delay_or_date(value: str, now: datetime, allow_date: bool) -> datetime | None:
+    """A header's reset time: ASCII delay seconds, or (Retry-After only) an
+    HTTP date; None if unusable or not within (now, now + 2 days]."""
+    value = value.strip()
+    when = None
+    if value.isascii() and value.isdigit() and len(value) <= 7:
+        when = now + timedelta(seconds=int(value))
+    elif allow_date and value:
+        try:
+            parsed = parsedate_to_datetime(value)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            parsed = None
+        if parsed is not None and parsed.tzinfo is not None:
+            try:
+                when = parsed.astimezone(timezone.utc)
+            except (OverflowError, ValueError):
+                when = None
+    if when is None or not (now < when <= now + MAX_QUOTA_WAIT):
+        return None
+    return when
+
+
 class AdsbLol:
     name = "adsblol"
     display = "adsb.lol (ODbL 1.0)"
     attribution_url = "https://adsb.lol"
-    access = "keyless"
+    access = "keyless"  # "account" when ADSBLOL_API_KEY is set
     privacy_filter = "applied"
     needs_budget = False
     URL = "https://api.adsb.lol/v2/point/{lat:.4f}/{lon:.4f}/{radius}"
 
     def __init__(self):
         self.limiter = RateLimiter(settings.ADSBLOL_RATE_LIMIT_PER_MINUTE)
+        key = settings.ADSBLOL_API_KEY
+        # The key is sent only as a request header; it never appears in URLs,
+        # errors, logs or API responses.
+        self.headers = {"x-api-key": key.get_secret_value()} if key else {}
+        self.access = "account" if key else "keyless"
+        # Daily-quota cooldown scope: per key (a short one-way fingerprint, so a
+        # rotated key starts fresh) or keyless. OpenSky has no scope: it keeps
+        # its own credit budget.
+        self.quota_scope = (
+            "key-" + hashlib.sha256(key.get_secret_value().encode()).hexdigest()[:12]
+            if key
+            else "keyless"
+        )
 
     def fetch(self, area: Area, deadline: float) -> FeedResult:
         url = self.URL.format(
@@ -112,12 +152,15 @@ class AdsbLol:
             except MetarRateLimited as limited:
                 raise limited from error
             try:
-                response = get(url, deadline)
+                response = get(url, deadline, headers=self.headers, headers_only=(429,))
                 if response.status_code == 429:
-                    raise MetarUpstreamError("http_429")
+                    # adsb.lol's per-IP or per-key daily quota (resets 00:00 UTC).
+                    raise QuotaExhausted("daily_budget", self.retry_at(response))
                 if response.status_code != 200:
                     raise MetarUpstreamError(f"http_{response.status_code}")
-                return self.parse(json_body(response), area, utc(time.time()))
+                return self.parse(
+                    json_body(response), area, utc(time.time()), self.access
+                )
             except (MetarTimeout, MetarUpstreamError) as e:
                 error = e
                 if (
@@ -130,7 +173,23 @@ class AdsbLol:
         raise error  # pragma: no cover
 
     @staticmethod
-    def parse(body, area: Area, fetched_at: datetime) -> FeedResult:
+    def retry_at(response: Reply) -> datetime:
+        """When the quota frees up: Retry-After, else the reset header, else 00:00 UTC."""
+        now = datetime.now(timezone.utc)
+        for header in ("retry-after", "x-ratelimit-reset"):
+            when = delay_or_date(
+                str(response.headers.get(header, "")), now, header == "retry-after"
+            )
+            if when is not None:
+                return when
+        return (now + timedelta(days=1)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+
+    @staticmethod
+    def parse(
+        body, area: Area, fetched_at: datetime, access: str = "keyless"
+    ) -> FeedResult:
         if not isinstance(body, dict) or not isinstance(body.get("ac"), list):
             raise MetarUpstreamError("invalid_response", "no aircraft list")
         now_ms = finite(body.get("now"), 0, 4102444800000)
@@ -150,7 +209,7 @@ class AdsbLol:
                 withheld=bool(flags & 12),  # PIA (4) or LADD (8)
                 type_code=ac.get("t") if isinstance(ac.get("t"), str) else None,
             )
-        return collector.result(AdsbLol.name, AdsbLol.access, fetched_at)
+        return collector.result(AdsbLol.name, access, fetched_at)
 
     @staticmethod
     def row(ac: dict, observed_at: datetime) -> dict | None:

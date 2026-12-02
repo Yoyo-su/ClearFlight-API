@@ -17,6 +17,16 @@ Locked pilot decisions live in [development-plan.md §1](development-plan.md) an
 
 ## Entries
 
+### D-015: adsb.lol API key, quota cooldown, one key per deployment (2026-12-02)
+- **Decision:**
+  - An optional `ADSBLOL_API_KEY` is sent only as `x-api-key`. A 429 becomes `quota_exhausted` / `daily_budget`, and starts a shared cooldown until the reset, scoped per key by a one-way fingerprint.
+  - **Every instance sharing Redis uses the same key.** A rotation switches all instances together.
+  - The gap left during a mixed-key rotation is accepted: a request can get the other key's quota error for up to 5 s, after which it fetches again.
+- **Why:** adsb.lol limits keyless use to 500 requests a day per IP. The cooldown property failed review twice after fixes (SHRIKE S2). Its root cause is that fetch locks and failure notes are per airport while quotas are per key. Per-key coordination was offered and not chosen: the app runs one instance.
+- **Alternatives considered:** coordinate locks and failure notes per key (more Redis keys, possible duplicate fetches during a rotation, a new review round).
+- **Source:** branch `feat/adsblol-api-key`; Codex review packet `clearflight-adsblol-key` (rounds 1–3)
+- **Status:** accepted
+
 ### D-014: CF-011 observed movement rules (2026-11-15)
 - **Decision:** detect departures and arrivals only from positions already polled for a viewed map (no background polling), attribute them to the nearest catalogue airport within 4 nm (dropped when ambiguous within 1 nm), label each `observed` or `inferred`, show what was watched and why each window ended, keep 6 h, and mark every airport `experimental` until it passes the P5 comparison with its board (design §9: combined figures; scheduled-time comparison labelled weaker evidence where actual times aren't published). Store: one state key per airport with a compare-and-set on the last processed data time.
 - **Why:** free volunteer data can't give complete movements; honest windows and methods avoid implying a full board. Live probes (2026-11-15) showed ground transitions at KJFK/RJBB/YSSY, airborne-only coverage at WSSS and none at several Asian airports. Nearest-airport attribution is simpler than callsign matching and needs no schedule data.

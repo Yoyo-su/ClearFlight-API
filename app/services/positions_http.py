@@ -174,13 +174,19 @@ def use_transport(transport: httpx.AsyncBaseTransport | None) -> None:
 
 
 async def _send(client, method: str, url: str, deadline: float, **kwargs) -> Reply:
+    # Statuses the caller classifies from status and headers alone: the body
+    # isn't read, so a stalled body can't turn them into a timeout.
+    headers_only = kwargs.pop("headers_only", ())
     left = deadline - time.monotonic()
     timeout = httpx.Timeout(min(settings.PROVIDER_TIMEOUT, left), pool=POOL_WAIT_S)
+    header_error = False
     try:
         async with asyncio.timeout_at(deadline):
             async with client.stream(
                 method, url, timeout=timeout, **kwargs
             ) as response:
+                if response.status_code in headers_only:
+                    return Reply(response.status_code, response.headers, b"")
                 decode = decoder(response.headers.get("Content-Encoding"))
                 chunks, size, received = [], 0, 0
                 async for raw in response.aiter_raw():
@@ -200,8 +206,15 @@ async def _send(client, method: str, url: str, deadline: float, **kwargs) -> Rep
         raise MetarUpstreamError("requests_busy")  # not retried
     except httpx.TimeoutException:
         raise MetarTimeout("timeout")
+    except httpx.LocalProtocolError:
+        header_error = True  # raised below, outside the handler: no __context__
     except httpx.HTTPError as e:
         raise MetarUpstreamError("connection_error", type(e).__name__)
+    if header_error:
+        # The original can quote a request header value (a credential), so it's
+        # neither chained nor kept as context.
+        raise MetarUpstreamError("connection_error", "LocalProtocolError")
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def send(method: str, url: str, deadline: float, **kwargs) -> Reply:
