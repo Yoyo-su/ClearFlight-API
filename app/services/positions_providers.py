@@ -2,6 +2,7 @@ import hashlib
 import logging
 import math
 import random
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -90,6 +91,10 @@ def retryable(error: Exception) -> bool:
 
 
 MAX_QUOTA_WAIT = timedelta(days=2)
+# One x-ratelimit-remaining entry: "N" or "N;w=SECONDS" (ASCII digits, <= 9).
+QUOTA_ENTRY = re.compile(
+    r"[ \t]*([0-9]{1,9})[ \t]*(?:;[ \t]*w[ \t]*=[ \t]*([0-9]{1,9})[ \t]*)?"
+)
 
 
 def delay_or_date(value: str, now: datetime, allow_date: bool) -> datetime | None:
@@ -154,8 +159,13 @@ class AdsbLol:
             try:
                 response = get(url, deadline, headers=self.headers, headers_only=(429,))
                 if response.status_code == 429:
-                    # adsb.lol's per-IP or per-key daily quota (resets 00:00 UTC).
-                    raise QuotaExhausted("daily_budget", self.retry_at(response))
+                    if self.daily_quota_used_up(response):
+                        # adsb.lol's per-IP or per-key daily quota (resets 00:00 UTC).
+                        raise QuotaExhausted("daily_budget", self.retry_at(response))
+                    # A short-term limit (or an unknown one): a brief pause, never
+                    # the all-day cooldown. At worst, a used-up daily quota
+                    # without the header costs one request a minute.
+                    raise MetarRateLimited(self.short_wait_s(response))
                 if response.status_code != 200:
                     raise MetarUpstreamError(f"http_{response.status_code}")
                 return self.parse(
@@ -171,6 +181,40 @@ class AdsbLol:
                     raise
                 time.sleep(BACKOFF_S + random.uniform(0, 0.25))
         raise error  # pragma: no cover
+
+    @staticmethod
+    def daily_quota_used_up(response: Reply) -> bool:
+        """True only when x-ratelimit-remaining clearly says the daily quota is 0.
+
+        The header lists entries "N" or "N;w=SECONDS". The daily window's
+        entry (w=86400) decides when present. Otherwise only a single bare
+        entry counts. Anything malformed or ambiguous is treated as a
+        short-term limit, never as the all-day quota.
+        """
+        entries = []
+        for part in str(response.headers.get("x-ratelimit-remaining", "")).split(","):
+            # Strict grammar: digits, optionally ";w=" digits; only space and tab
+            # around tokens. Anything else (duplicate or unknown parameters,
+            # empty parts, other whitespace) makes the header unusable.
+            match = QUOTA_ENTRY.fullmatch(part)
+            if match is None:
+                return False
+            value, window = match.group(1), match.group(2)
+            entries.append((int(value), int(window) if window is not None else None))
+        daily = [v for v, w in entries if w == 86400]
+        if daily:
+            return all(v == 0 for v in daily)
+        return len(entries) == 1 and entries[0] == (0, None)
+
+    @staticmethod
+    def short_wait_s(response: Reply) -> float:
+        """Seconds to pause after a short-term 429: Retry-After (1-300 s), else 60."""
+        value = str(response.headers.get("retry-after", "")).strip(" \t")
+        if value.isascii() and value.isdigit():
+            significant = value.lstrip("0")  # "0030" is 30; bound before int()
+            if 1 <= len(significant) <= 3 and 1 <= int(significant) <= 300:
+                return float(significant)
+        return 60.0
 
     @staticmethod
     def retry_at(response: Reply) -> datetime:

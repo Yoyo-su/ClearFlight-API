@@ -21,7 +21,7 @@ from app.core.config import settings
 from app.main import app
 from app.services import cache, positions_http, positions_service
 from app.services.credit_budget import BudgetExhausted, DailyBudget, Lock, SlotBusy
-from app.services.metar import MetarTimeout, MetarUpstreamError
+from app.services.metar import MetarRateLimited, MetarTimeout, MetarUpstreamError
 from app.services.positions import (
     Area,
     Collector,
@@ -974,9 +974,16 @@ class TestAdsbLolFetch:
     @pytest.mark.parametrize(
         "headers, seconds",
         [
-            ({"retry-after": "120"}, 120),
-            ({"x-ratelimit-reset": "49142"}, 49142),
-            ({"retry-after": "soon", "x-ratelimit-reset": "600"}, 600),
+            ({"x-ratelimit-remaining": "0", "retry-after": "120"}, 120),
+            ({"x-ratelimit-remaining": "0", "x-ratelimit-reset": "49142"}, 49142),
+            (
+                {
+                    "x-ratelimit-remaining": "0",
+                    "retry-after": "soon",
+                    "x-ratelimit-reset": "600",
+                },
+                600,
+            ),
         ],
     )
     def test_quota(self, headers, seconds):
@@ -990,7 +997,10 @@ class TestAdsbLolFetch:
 
     @pytest.mark.it("without usable headers, the quota frees up at the next 00:00 UTC")
     def test_quota_midnight(self):
-        with patch_http("GET", return_value=FakeResponse(429)):
+        with patch_http(
+            "GET",
+            return_value=FakeResponse(429, headers={"x-ratelimit-remaining": "0"}),
+        ):
             with pytest.raises(QuotaExhausted) as raised:
                 AdsbLol().fetch(area("rjbb"), self.deadline())
         r = raised.value.retry_at
@@ -1953,7 +1963,10 @@ class TestAdsbLolQuotaEndToEnd:
         with mock.patch.object(
             settings, "ADSBLOL_API_KEY", SecretStr("k-123-secret")
         ), patch_http(
-            "GET", return_value=FakeResponse(429, headers={"retry-after": "3600"})
+            "GET",
+            return_value=FakeResponse(
+                429, headers={"x-ratelimit-remaining": "0", "retry-after": "3600"}
+            ),
         ) as get:
             response = client.get("/v1/airports/KIX/aircraft")
         body = response.json()
@@ -2020,7 +2033,11 @@ class TestAdsbLolKeyHardening:
 
     @pytest.mark.it("classifies a 429 from its headers even if its body stalls")
     def test_429_stalled_body(self):
-        reply = FakeResponse(429, headers={"retry-after": "60"}, chunks=[30])
+        reply = FakeResponse(
+            429,
+            headers={"x-ratelimit-remaining": "0", "retry-after": "60"},
+            chunks=[30],
+        )
         started = time.monotonic()
         with patch_http("GET", return_value=reply):
             with pytest.raises(QuotaExhausted):
@@ -2055,7 +2072,11 @@ class TestAdsbLolKeyHardening:
         with patch_http(
             "GET",
             return_value=FakeResponse(
-                429, headers=[(b"retry-after", "²".encode("latin-1"))]
+                429,
+                headers=[
+                    (b"x-ratelimit-remaining", b"0"),
+                    (b"retry-after", "²".encode("latin-1")),
+                ],
             ),
         ):
             with pytest.raises(QuotaExhausted) as raised:
@@ -2067,7 +2088,10 @@ class TestAdsbLolKeyHardening:
     )
     def test_cooldown(self, fake_redis, adsblol_settings, client):
         with patch_http(
-            "GET", return_value=FakeResponse(429, headers={"retry-after": "3600"})
+            "GET",
+            return_value=FakeResponse(
+                429, headers={"x-ratelimit-remaining": "0", "retry-after": "3600"}
+            ),
         ) as get:
             first = client.get("/v1/airports/KIX/aircraft").json()
             second = client.get("/v1/airports/JFK/aircraft").json()
@@ -2106,7 +2130,10 @@ class TestAdsbLolKeyHardening:
         with mock.patch.object(
             settings, "ADSBLOL_API_KEY", SecretStr("k-123-secret")
         ), patch_http(
-            "GET", return_value=FakeResponse(429, headers={"retry-after": "600"})
+            "GET",
+            return_value=FakeResponse(
+                429, headers={"x-ratelimit-remaining": "0", "retry-after": "600"}
+            ),
         ):
             client.get("/v1/airports/KIX/aircraft")
         expected = "key-" + hashlib.sha256(b"k-123-secret").hexdigest()[:12]
@@ -2151,7 +2178,11 @@ class TestAdsbLolKeyRound2:
         now = datetime(2026, 12, 2, 4, 0, tzinfo=UTC)
         assert delay_or_date("Fri, 31 Dec 9999 23:59:59 -0100", now, True) is None
         reply = FakeResponse(
-            429, headers={"retry-after": "Fri, 31 Dec 9999 23:59:59 -0100"}
+            429,
+            headers={
+                "x-ratelimit-remaining": "0",
+                "retry-after": "Fri, 31 Dec 9999 23:59:59 -0100",
+            },
         )
         with patch_http("GET", return_value=reply):
             with pytest.raises(QuotaExhausted) as raised:
@@ -2262,3 +2293,102 @@ class TestAdsbLolKeyRound2:
             keyed = AdsbLol()
         body = get_aircraft(client, "jfk", result, provider=keyed).json()
         assert body["source"]["access"] == "keyless"
+
+
+@pytest.mark.describe("adsb.lol short-term 429 vs daily quota")
+class TestAdsbLolShortTerm429:
+    def deadline(self):
+        return time.monotonic() + 20
+
+    @pytest.mark.it("reads the daily quota as used up only when remaining is 0")
+    @pytest.mark.parametrize(
+        "remaining, used_up",
+        [
+            ("0", True),
+            ("0, 0;w=86400", True),
+            ("12", False),
+            ("489, 489;w=86400", False),
+            ("", False),
+            ("abc", False),
+            ("²", False),
+            # review round 1: the daily window decides; ambiguity is short-term
+            ("0;w=60, 489;w=86400", False),
+            ("0, 489;w=86400", False),
+            ("489;w=60, 0;w=86400", True),
+            ("0;w=60", False),
+            ("0, 0", False),
+            ("\xa00", False),
+            pytest.param("5" * 5000, False, id="5000-digit-value"),
+            pytest.param("0;w=" + "9" * 5000, False, id="5000-digit-window"),
+            # review round 2: strict grammar, never a permissive read
+            ("0;w=60;w=86400", False),
+            ("0;", False),
+            ("0;\xa0w=60", False),
+            ("0;x=1", False),
+            ("0,", False),
+            (" 0 ;\tw = 86400 ", True),
+            ("489;w=60,0;w=86400", True),
+        ],
+    )
+    def test_daily_quota_used_up(self, remaining, used_up):
+        reply = FakeResponse(
+            429,
+            headers=(
+                {"x-ratelimit-remaining": remaining}
+                if remaining.isascii()
+                else [(b"x-ratelimit-remaining", remaining.encode("latin-1"))]
+            ),
+        )
+        assert AdsbLol.daily_quota_used_up(reply.to_httpx()) is used_up
+
+    @pytest.mark.it("pauses for Retry-After (1-300 s), else 60 s")
+    @pytest.mark.parametrize(
+        "value, seconds",
+        [
+            ("30", 30.0),
+            ("300", 300.0),
+            ("0", 60.0),
+            ("999", 60.0),
+            ("soon", 60.0),
+            ("", 60.0),
+            pytest.param(
+                "9" * 5000, 60.0, id="5000-digits"
+            ),  # no ValueError from int()
+            (" 30\t", 30.0),
+            ("0030", 30.0),
+            ("000", 60.0),
+        ],
+    )
+    def test_short_wait(self, value, seconds):
+        assert (
+            AdsbLol.short_wait_s(FakeResponse(429, headers={"retry-after": value}))
+            == seconds
+        )
+
+    @pytest.mark.it(
+        "a short-term 429 is rate_limited with Retry-After, not the daily quota"
+    )
+    @pytest.mark.parametrize(
+        "headers",
+        [{"x-ratelimit-remaining": "489", "retry-after": "30"}, {"retry-after": "30"}],
+    )
+    def test_short_term_fetch(self, headers):
+        with patch_http("GET", return_value=FakeResponse(429, headers=headers)) as get:
+            with pytest.raises(MetarRateLimited) as raised:
+                AdsbLol().fetch(area("rjbb"), self.deadline())
+        assert raised.value.retry_after_s == 30.0 and get.call_count == 1
+
+    @pytest.mark.it(
+        "end to end: 503 rate_limited with Retry-After and no all-day cooldown"
+    )
+    def test_short_term_api(self, fake_redis, adsblol_settings, client):
+        reply = FakeResponse(
+            429, headers={"x-ratelimit-remaining": "489", "retry-after": "30"}
+        )
+        with patch_http("GET", return_value=reply):
+            response = client.get("/v1/airports/KIX/aircraft")
+        assert (
+            response.status_code == 503 and response.json()["reason"] == "rate_limited"
+        )
+        assert response.headers["Retry-After"] == "30"
+        assert fake_redis.keys("positions:quota:*") == []

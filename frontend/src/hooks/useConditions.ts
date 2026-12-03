@@ -105,11 +105,32 @@ export function useAirportData<T>(
     let retried = false; // the 503 auto-retry for the current request chain was used
     let retryTimer: number | null = null;
     let pending: Mode | null = null; // work that fell due while inactive
+    // The server's Retry-After deadline from the last 503: no request before it
+    // (interval, resume or manual), except the scheduled retry at that time.
+    let holdUntil = 0;
+    let holdTimer: number | null = null;
+    let inFlight = false; // the latest request hasn't answered yet
     const timers = new Set<number>();
     const canRun = () =>
       !gated || (activeRef.current && document.visibilityState === "visible");
     /** The one gate every request goes through. */
-    const request = (mode: Mode) => {
+    /** user: an explicit Refresh/Retry click, which may go before Retry-After. */
+    const request = (mode: Mode, user = false) => {
+      const wait = holdUntil - Date.now();
+      // An automatic poll never cancels a request that's still running (it
+      // could be the recovery after a Retry-After); the next tick picks up.
+      if (!user && mode === "refresh" && inFlight) return;
+      if (!user && mode !== "retry" && mode !== "initial" && wait > 0) {
+        // Defer to the deadline (once), keeping the most important mode.
+        if (pending === null || PRIORITY[mode] > PRIORITY[pending])
+          pending = mode;
+        if (holdTimer === null)
+          holdTimer = later(() => {
+            holdTimer = null;
+            if (!disposed && pending !== null) request(pending);
+          }, wait);
+        return;
+      }
       if (!canRun()) {
         if (pending === null || PRIORITY[mode] > PRIORITY[pending])
           pending = mode;
@@ -131,12 +152,18 @@ export function useAirportData<T>(
       controller?.abort();
       controller = new AbortController();
       const id = ++requestId;
-      // A newer request supersedes any pending 503 retry.
+      // A newer request supersedes any pending 503 retry or deferred request.
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
         timers.delete(retryTimer);
         retryTimer = null;
       }
+      if (holdTimer !== null) {
+        window.clearTimeout(holdTimer);
+        timers.delete(holdTimer);
+        holdTimer = null;
+      }
+      pending = null;
       if (mode !== "retry") retried = false;
       if (mode === "initial") {
         cooldownRef.current = 0;
@@ -148,14 +175,18 @@ export function useAirportData<T>(
       }
       let result: ApiResult<T>;
       try {
+        inFlight = true;
         result = await fetcher(code, controller.signal);
       } catch (error) {
+        if (id === requestId) inFlight = false;
         if (isAbort(error)) return;
         result = { kind: "network" };
       }
+      if (id === requestId) inFlight = false;
       if (disposed || id !== requestId) return; // a newer request or another airport owns the page
       lastFetchRef.current = Date.now();
       if (result.kind === "ok") {
+        holdUntil = 0;
         const data = result.data;
         setState((s) => ({
           ...s,
@@ -170,6 +201,8 @@ export function useAirportData<T>(
       }
       const failure = result;
       const busy = failure.kind === "error" && failure.status === 503;
+      if (busy)
+        holdUntil = Date.now() + (failure.retryAfter ?? DEFAULT_RETRY_S) * 1000;
       const retryAt =
         busy && !retried
           ? Date.now() + (failure.retryAfter ?? DEFAULT_RETRY_S) * 1000
@@ -188,7 +221,7 @@ export function useAirportData<T>(
       }
     }
 
-    runRef.current = request;
+    runRef.current = (mode) => request(mode, true);
     resumeRef.current = () => {
       if (pending !== null) request(pending);
       else if (Date.now() - lastFetchRef.current >= refreshMs)
@@ -200,7 +233,7 @@ export function useAirportData<T>(
     const interval = window.setInterval(() => {
       // Interval refreshes aren't deferred: resuming refreshes if data is old.
       if (document.visibilityState === "visible" && canRun())
-        void run("refresh");
+        request("refresh"); // through the gate: honours Retry-After
     }, refreshMs);
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
