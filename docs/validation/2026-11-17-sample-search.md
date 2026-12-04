@@ -38,3 +38,6 @@ Keyed official APIs worth a one-time registration by the owner, if the keyless s
 - **Norwegian airports:** too few movements in 15 min mid-morning to judge. Re-probe at a busy bank before deciding; the callsign mix may fall below 80%.
 
 **adsb.lol short-term limit:** a probe at about 14 requests a minute got a 429 after 10 requests while 489 of the 500 daily requests remained. At about 8 a minute, none. Its headers weren't captured that time; the probe now logs them.
+
+---
+Aircraft position data from [adsb.lol](https://adsb.lol), © adsb.lol contributors, licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Figures, callsigns and times in this note are derived from it and are shared under the same licence.
