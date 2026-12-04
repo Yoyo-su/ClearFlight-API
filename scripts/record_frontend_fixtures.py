@@ -247,6 +247,19 @@ SEARCHES = {
 
 
 def main(out: Path = OUT) -> int:
+    """Record every fixture keyless, whatever the local .env holds."""
+    from app.core.config import settings
+    from app.services import positions_service
+
+    positions_service._providers.clear()
+    with mock.patch.object(settings, "ADSBLOL_API_KEY", None):
+        try:
+            return _record(out)
+        finally:
+            positions_service._providers.clear()
+
+
+def _record(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     client = TestClient(app)
     written = []
