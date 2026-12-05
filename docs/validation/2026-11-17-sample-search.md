@@ -39,5 +39,22 @@ Keyed official APIs worth a one-time registration by the owner, if the keyless s
 
 **adsb.lol short-term limit:** a probe at about 14 requests a minute got a 429 after 10 requests while 489 of the 500 daily requests remained. At about 8 a minute, none. Its headers weren't captured that time; the probe now logs them.
 
+## Pooled probes, 2026-12-02 to 12-05 (timezone-scheduled, owner "prioritise based on timezone")
+The probes ran in each airport's own busiest UTC hours, taken from its board, and from 2026-12-04 with the ad-hoc key (27 batches, no 429s). Counts are pooled across runs (`scripts/p5_pool.py`): total observed ÷ total movements. The range covers runs with at least 5 movements.
+
+| Airport | Runs | Movements | Observed | Range | Multi-poll inferred | Flight-number callsigns | Ground fixes/poll | Reading |
+|---|---|---|---|---|---|---|---|---|
+| KJFK | 10 | 158 | 94% | 62–100% | 4% | 90% | 34.4 | **sample candidate, class S** |
+| VHHH | 7 | 46 | 54% | 12–83% | 24% | 98% | 10.2 | **sample candidate, class D** |
+| ENGM | 11 | 54 | 67% | 38–100% | 20% | 56% | 1.8 | not a sample: callsigns < 80%; thin coverage (about 5 detected per 15 min against about 50 an hour on the board) |
+| ENBR | 11 | 30 | 100% | n/a | 0% | 60% | 1.2 | not a sample: callsigns < 80% |
+| ENVA | 11 | 21 | 100% | n/a | 0% | 14% | 0.8 | not a sample |
+| ENTC, ENZV, ENBO | 5–7 | 2–6 | n/a | n/a | n/a | n/a | ≤ 1.0 | too little traffic seen |
+
+**Findings:**
+- Single 15-minute runs vary widely (JFK observed 62–100%; Hong Kong 12–83%), so pooling several runs per airport is necessary.
+- Avinor's feed works, but Norwegian airports can't be samples: their callsign mix is below 80%, and adsb.lol sees little of their traffic.
+- **Samples so far:** class S, KJFK (1 of 4); class D, VHHH (1 of 4); class A, none. More automatable boards at airports with ≥ 80% flight-number callsigns are needed.
+
 ---
 Aircraft position data from [adsb.lol](https://adsb.lol), © adsb.lol contributors, licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Figures, callsigns and times in this note are derived from it and are shared under the same licence.
