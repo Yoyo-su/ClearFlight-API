@@ -56,5 +56,25 @@ The probes ran in each airport's own busiest UTC hours, taken from its board, an
 - Avinor's feed works, but Norwegian airports can't be samples: their callsign mix is below 80%, and adsb.lol sees little of their traffic.
 - **Samples so far:** class S, KJFK (1 of 4); class D, VHHH (1 of 4); class A, none. More automatable boards at airports with ≥ 80% flight-number callsigns are needed.
 
+## Board hunt, 2026-12-06 (owner: "go ahead with the board hunt")
+One headless page load per public board (as a visitor; no circumvention), recording the JSON feeds the page uses:
+
+| Airport | Feed | Rows | Identity | Actual times | Verdict |
+|---|---|---|---|---|---|
+| KSFO | `flysfo.com/flysfo/api/flight-status(-update)` | 2,182 (12:00 to 01:00 local) | the **ADS-B callsign itself** (`callsign`), airline ICAO | typed: `actual_aod_time` (wheels; arrival sample 11:49 against 11:58 on-block) and `actual_in_off_block_time`; filled for past flights (about 750) | **strong** source; capture timing matters (partial-day window) |
+| KDFW | `api.dfwairport.mobi/flights?scheduledDate=` | 962 | operating airline ICAO, **aircraft registration** (956 of 962) | `actualTimestamp` (374 past flights); type to confirm | **strong**; registration identity needs no curated data |
+| WSSS | Changi GraphQL (page-driven, 20 rows a page) | paged | airline, flight number, **aircraft type** | `actual_timestamp` | usable with page-driven capture, like JFK |
+| KORD | flight-warehouse autosuggest | 1,277 | airline + number | all actual fields empty in this endpoint | the real status feed is elsewhere; set aside |
+| KLAX, KDEN | none | n/a | n/a | n/a | bot-protection challenge: **not used** |
+| RKSI, RCTP, RJTT, VTBS, KATL | none on the pages loaded | n/a | n/a | n/a | wrong or interactive pages |
+
+**Official open-data APIs (need a free registered key, so the owner would register):**
+- Incheon on Korea's [data.go.kr](https://www.data.go.kr/en/data/15114085/openapi.do) (passenger flight APIs; whether actual times are present is unconfirmed);
+- Taoyuan via Taiwan's TDX ([listing](https://data.gov.tw/en/datasets/161169)).
+
+Both are being probed first, with no key needed, to see whether the airports would qualify (callsign mix ≥ 80%, coverage) before asking the owner to register.
+
+Probes scheduled for 2026-12-06/07 (`2026-12-06-probe-plan-hunt.json`): KSFO, KDFW, VHHH (more runs), WSSS (class A candidate), RKSI, RCTP; 720 requests a day.
+
 ---
 Aircraft position data from [adsb.lol](https://adsb.lol), © adsb.lol contributors, licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Figures, callsigns and times in this note are derived from it and are shared under the same licence.

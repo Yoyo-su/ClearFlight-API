@@ -1,0 +1,69 @@
+{
+ "budget_per_utc_day": 900,
+ "batch_max": 3,
+ "start_offset_min": 15,
+ "already_used": {},
+ "note": "2026-12-06 board hunt: new candidates with automatable boards (SFO callsign + typed actual times; DFW registration + actual times; Changi aircraft type) plus more Hong Kong runs. Busy hours from each board. 2026-12-07: RKSI and RCTP added to qualify them before key registration.",
+ "airports": [
+  {
+   "code": "KSFO",
+   "busy_utc_hours": [
+    0,
+    20,
+    23,
+    5
+   ],
+   "why": "SFO flight-status feed: 273/240/207/185 per hour"
+  },
+  {
+   "code": "KDFW",
+   "busy_utc_hours": [
+    2,
+    1,
+    23,
+    22
+   ],
+   "why": "DFW flights feed: 145/129/121/110 per hour"
+  },
+  {
+   "code": "VHHH",
+   "busy_utc_hours": [
+    11,
+    0,
+    9,
+    10
+   ],
+   "why": "Hong Kong board; more runs (46 movements so far)"
+  },
+  {
+   "code": "WSSS",
+   "busy_utc_hours": [
+    1,
+    12,
+    11,
+    2
+   ],
+   "why": "Changi: morning and evening local banks; class A candidate (airborne-only in Nov)"
+  },
+  {
+   "code": "RKSI",
+   "busy_utc_hours": [
+    0,
+    10,
+    23,
+    11
+   ],
+   "why": "Incheon: qualify before asking for a data.go.kr key (callsign mix, coverage)"
+  },
+  {
+   "code": "RCTP",
+   "busy_utc_hours": [
+    0,
+    10,
+    23,
+    11
+   ],
+   "why": "Taoyuan: qualify before asking for a TDX key"
+  }
+ ]
+}
