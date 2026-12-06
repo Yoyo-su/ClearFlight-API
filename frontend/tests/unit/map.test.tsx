@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../../src/App";
-import { fixture, fixtureFetch, type Fixture } from "./helpers";
+import { fixture, fixtureFetch, response, type Fixture } from "./helpers";
 
 // The live map section (CF-010 design r3). MapLibre is replaced by a stub that
 // shows what it was given; the on-screen observer is controlled by the test.
@@ -657,5 +657,69 @@ describe("live map: movements states and labels (CF-011)", () => {
     expect(
       within(movementsTable()).getByText("Movements couldn't be loaded."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("live map: server Retry-After (adsb.lol short-term limit)", () => {
+  it("doesn't poll aircraft again before the server's Retry-After, then retries", async () => {
+    const limited = {
+      ...fixture("error-503-busy"),
+      headers: { "Retry-After": "120" },
+    } as Route;
+    const replies: Route[] = [limited, fixture("aircraft-egll-available")];
+    layers.aircraft = () =>
+      replies.shift() ?? fixture("aircraft-egll-available");
+    const fetch = await renderMap();
+    await setOnScreen(true);
+    await settle();
+    expect(calls(fetch, "/aircraft")).toBe(1);
+    await settle(31_000); // the 30 s interval fires: held until Retry-After
+    expect(calls(fetch, "/aircraft")).toBe(1);
+    await settle(87_000); // about 118 s: three interval ticks held
+    expect(calls(fetch, "/aircraft")).toBe(1);
+    await settle(3_000); // past 120 s: the retry, then polling resumes
+    expect(calls(fetch, "/aircraft")).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("live map: polling never cancels a request in flight", () => {
+  it("a polling tick doesn't abort a slow recovery after Retry-After", async () => {
+    const limited = {
+      ...fixture("error-503-busy"),
+      headers: { "Retry-After": "25" },
+    } as Fixture;
+    const fetch = await renderMap();
+    let aircraftCalls = 0;
+    let aborted = 0;
+    const base = fetch.getMockImplementation()!;
+    fetch.mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(input).includes("/aircraft")) return base(input, init);
+        aircraftCalls += 1;
+        if (aircraftCalls === 1) return response(limited);
+        if (aircraftCalls === 2) {
+          // The recovery answers slowly, across the 30 s polling tick.
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(resolve, 10_000);
+            init?.signal?.addEventListener("abort", () => {
+              aborted += 1;
+              clearTimeout(timer);
+              reject(new DOMException("aborted", "AbortError"));
+            });
+          });
+        }
+        return response(fixture("aircraft-egll-available"));
+      },
+    );
+    await setOnScreen(true);
+    await settle();
+    expect(aircraftCalls).toBe(1);
+    await settle(26_000); // the retry at 25 s starts, slowly
+    expect(aircraftCalls).toBe(2);
+    await settle(6_000); // the 30 s tick passes while it's in flight
+    expect(aborted).toBe(0);
+    expect(aircraftCalls).toBe(2);
+    await settle(5_000); // the recovery answers
+    expect(aborted).toBe(0);
   });
 });
