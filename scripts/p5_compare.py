@@ -9,10 +9,11 @@ an airport's combined hours.
 
 Usage:
   p5_compare.py [--rules=r4] BOARD_KIND DETECTED.json RECORDING_DIR BOARD_DIR AIRPORT_IATA HOUR_START_UTC
-    BOARD_KIND: heathrow | jfk
+    BOARD_KIND: heathrow | jfk | kansai | sfo | dfw | changi
     DETECTED.json: movements from scripts/replay_movements.py --json
     RECORDING_DIR: the raw adsb.lol polls (aircraft type `t` by hex, offline only)
-    BOARD_DIR: the captured board files
+    BOARD_DIR: the captured board files (sfo, dfw, changi: one capture by
+      scripts/p5_board_capture.mjs, or a folder of them, merged)
 Prints the result as JSON.
 """
 
@@ -154,6 +155,13 @@ IATA_TO_ICAO = {
 
 def utc(s: str) -> datetime:
     return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=timezone.utc)
+
+
+def instant(s: str) -> datetime:
+    """An ISO time with its own offset, converted to UTC (utc() above replaces
+    the zone instead, which the Heathrow reader relies on); no offset means UTC."""
+    t = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
 
 
 def number_id(callsign: str | None) -> str | None:
@@ -327,7 +335,193 @@ def kansai(board_dir: str, iata: str) -> list[dict]:
     return out
 
 
-BOARDS = {"heathrow": heathrow, "jfk": jfk, "kansai": kansai}
+# -- P5' boards (r4): several captures by scripts/p5_board_capture.mjs, merged.
+# A capture is a folder with captured_utc.txt and the board's saved answers;
+# BOARD_DIR is one capture or a folder of them. Each capture is taken as
+# complete, per movement kind, over
+#   [max(captured - BACK, earliest scheduled) + MAX_DELAY,
+#    min(captured - LAG, latest scheduled - MAX_EARLY)]
+# BACK: how far back the board lists flights; MAX_DELAY / MAX_EARLY: a flight
+# moving more than this after / before its schedule may sit outside the
+# capture; LAG: actual times reach the board within this. The declared
+# coverage is the longest stretch the captures' spans cover without a gap.
+# A flight seen only without an actual time stays a scheduled-only row, which
+# makes the coincidence check unmeasurable wherever it falls.
+MAX_DELAY = timedelta(hours=2)
+MAX_EARLY = timedelta(hours=1)
+LAG = timedelta(minutes=30)
+
+
+def captures(board_dir: str) -> list[tuple[datetime, str]]:
+    dirs = [board_dir] if os.path.exists(os.path.join(board_dir, "captured_utc.txt")) else sorted(
+        os.path.dirname(p) for p in glob.glob(os.path.join(board_dir, "*", "captured_utc.txt"))
+    )  # fmt: skip
+    return sorted(
+        (instant(open(os.path.join(d, "captured_utc.txt")).read().strip()), d) for d in dirs
+    )
+
+
+def answers(capture_dir: str) -> list:
+    return [
+        json.load(open(p))
+        for p in sorted(
+            glob.glob(os.path.join(capture_dir, "r*.json")),
+            key=lambda p: int(os.path.basename(p)[1:-5]),
+        )
+    ]
+
+
+def merged(board_dir: str, read_one, back: timedelta | None) -> dict:
+    """read_one(capture_dir) -> [(key, row, scheduled)]. A flight's row comes
+    from the latest capture that has it with an actual time, else the latest."""
+    best: dict = {}
+    spans: dict[str, list] = {}
+    for when, d in captures(board_dir):
+        by_kind: dict[str, list[datetime]] = {}
+        for key, row, sched in read_one(d):
+            by_kind.setdefault(row["kind"], []).append(sched)
+            actual = not row["time_type"].endswith("scheduled")
+            old = best.get(key)
+            if old is None or actual or not old[0]:
+                best[key] = (actual, row)
+        for kind, scheds in by_kind.items():
+            lo = min(scheds) if back is None else max(when - back, min(scheds))
+            hi = min(when - LAG, max(scheds) - MAX_EARLY)
+            if lo + MAX_DELAY < hi:
+                spans.setdefault(kind, []).append((lo + MAX_DELAY, hi))
+    coverage = {}
+    for kind, ss in spans.items():
+        runs: list[list] = []
+        for a, b in sorted(ss):
+            if runs and a <= runs[-1][1]:
+                runs[-1][1] = max(runs[-1][1], b)
+            else:
+                runs.append([a, b])
+        a, b = max(runs, key=lambda r: r[1] - r[0])
+        coverage[kind] = (a, b)
+    return {"rows": [r for _, r in best.values()], "coverage": coverage}
+
+
+def designators(*codes) -> str:
+    return "/".join(dict.fromkeys(c.strip().upper() for c in codes if c and c.strip()))
+
+
+def sfo(board_dir: str, iata: str) -> dict:
+    """flysfo.com flight-status feed: one entry per marketing flight (codeshare
+    entries carry is_code_share). actual_aod_time ("arrival or departure") and
+    the block times are local with offset. Lists from four hours back, by
+    scheduled time."""
+    del iata
+
+    def read_one(d):
+        out = []
+        for page in answers(d):
+            for f in page.get("data", []):
+                if f.get("is_code_share") or "cancel" in (f.get("remark") or "").lower():
+                    continue
+                kind = "departure" if f["flight_kind"] == "Departure" else "arrival"
+                sched = instant(f["scheduled_aod_time"])
+                if f.get("actual_aod_time"):
+                    when, ttype = instant(f["actual_aod_time"]), SFO_AOD[kind]
+                elif f.get("actual_in_off_block_time"):
+                    when, ttype = instant(f["actual_in_off_block_time"]), (
+                        "offblock" if kind == "departure" else "onblock"
+                    )
+                else:
+                    when, ttype = sched, f"{kind[:3]}_scheduled"
+                code = (f.get("airline") or {}).get("iata_code") or ""
+                flight = designators(
+                    f"{code}{f['flight_number']}",
+                    *(
+                        f"{(c.get('marketing_airline') or {}).get('iata_code') or ''}{c.get('marketing_flight_number') or ''}"
+                        for c in f.get("code_shares") or []
+                    ),
+                )
+                out.append(
+                    (f["flight_id"],
+                     {"flight": flight, "id": None, "airline": None, "kind": kind, "time": when, "time_type": ttype,
+                      "type": (f.get("aircraft_transport_type") or {}).get("icao_code"), "status": f.get("remark")},
+                     sched)
+                )  # fmt: skip
+        return out
+
+    return merged(board_dir, read_one, timedelta(hours=4))
+
+
+def dfw(board_dir: str, iata: str) -> dict:
+    """api.dfwairport.mobi flights feed (epoch seconds): operating flights only,
+    no aircraft type. Lists roughly from 4 h 45 min back by best-known time;
+    BACK is set shorter."""
+    del iata
+
+    def read_one(d):
+        out = []
+        for page in answers(d):
+            for f in (page.get("data") or {}).get("flights", []):
+                if f.get("isDeleted") or f.get("status") == "Canceled":
+                    continue
+                kind = "arrival" if f["arrival"] else "departure"
+                sched = datetime.fromtimestamp(f["scheduledTimestamp"], timezone.utc)
+                if f.get("actualTimestamp"):
+                    when = datetime.fromtimestamp(f["actualTimestamp"], timezone.utc)
+                    ttype = DFW_ACTUAL[kind]
+                else:
+                    when, ttype = sched, f"{kind[:3]}_scheduled"
+                out.append(
+                    (f["id"],
+                     {"flight": designators(f.get("operatingAirlineFlightNumber"), f.get("codeShareFlightNumber")),
+                      "id": None, "airline": None, "kind": kind, "time": when, "time_type": ttype, "type": None,
+                      "status": f.get("status")},
+                     sched)
+                )  # fmt: skip
+        return out
+
+    return merged(board_dir, read_one, timedelta(hours=4, minutes=30))
+
+
+def changi(board_dir: str, iata: str) -> dict:
+    """Changi GraphQL pages (local SGT, UTC+8), each capture paged back with
+    "Show earlier flights", so a capture covers its own pages' schedule span.
+    Departures carry only an off-block time; arrivals an actual time."""
+    del iata
+    sgt = timezone(timedelta(hours=8))
+
+    def local(s: str) -> datetime:
+        return datetime.strptime(s, "%Y-%m-%d %H:%M").replace(tzinfo=sgt).astimezone(timezone.utc)
+
+    def read_one(d):
+        out = []
+        for page in answers(d):
+            for f in ((page.get("data") or {}).get("getFlights") or {}).get("flights", []):
+                if "cancel" in (f.get("flight_status") or "").lower():
+                    continue
+                kind = "departure" if f["direction"] == "DEP" else "arrival"
+                sched = local(f"{f['scheduled_date']} {f['scheduled_time']}")
+                if kind == "departure" and f.get("offblock_timestamp"):
+                    when, ttype = local(f["offblock_timestamp"]), "offblock"
+                elif kind == "arrival" and f.get("actual_timestamp"):
+                    when, ttype = local(f["actual_timestamp"]), CHANGI_ARR_ACTUAL
+                else:
+                    when, ttype = sched, f"{kind[:3]}_scheduled"
+                out.append(
+                    ((kind, f["flight_number"], f["scheduled_date"]),
+                     {"flight": designators(f["flight_number"], *(f.get("slave_flights") or [])),
+                      "id": None, "airline": None, "kind": kind, "time": when, "time_type": ttype,
+                      "type": f.get("aircraft_type"), "status": f.get("flight_status")},
+                     sched)
+                )  # fmt: skip
+        return out
+
+    return merged(board_dir, read_one, None)
+
+
+# Actual-time types, measured in the dry runs against detections (S23); until
+# then the wider "type not stated" tolerances.
+SFO_AOD = {"departure": "dep_unknown", "arrival": "arr_unknown"}
+DFW_ACTUAL = {"departure": "dep_unknown", "arrival": "arr_unknown"}
+CHANGI_ARR_ACTUAL = "arr_unknown"
+
+BOARDS = {"heathrow": heathrow, "jfk": jfk, "kansai": kansai, "sfo": sfo, "dfw": dfw, "changi": changi}
 
 # -- Matching
 
