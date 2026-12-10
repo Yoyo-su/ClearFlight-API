@@ -56,7 +56,7 @@ The 15-minute RKSI and WSSS figures are short probes, indicative only.
 - **neighbour ambiguity** is shown when relevant ("movements near Northolt are left out").
 
 ## 5. Validation of a class
-- **Samples (owner, 2026-11-16):** **4 airports per class**, at least 3 busy hours each on different days. A sample airport must meet **objective criteria**, all checked automatically before it's chosen:
+- **Samples (owner, 2026-11-16):** **4 airports per class**, at least 3 busy hours each on at least 2 different local days (owner, 2026-12-10; was "each on different days"). Two hours on one day may be adjacent. A sample airport must meet **objective criteria**, all checked automatically before it's chosen:
   1. a board source that can be captured automatically and passed a dry run (identity, access, time type, coverage; SHRIKE S23);
   2. **identity coverage:** at least 80% of its detected movements carry a plain flight-number callsign (3 letters + digits). Measured: KJFK 92%, RJBB 97%, EGLL 41% (BA and Shuttle fly ATC callsigns such as `BAW35LF`, `SHT6Q`), so EGLL can't be a sample;
   3. its coverage measures (§3) place it in the class.

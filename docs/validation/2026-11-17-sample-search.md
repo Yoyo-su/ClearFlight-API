@@ -92,7 +92,7 @@ Failed polls are `fetch-failed` lines in each run's `failures.log` (timeouts and
 - **Class S:** KJFK, KSFO and KDFW are candidates, so the class has 3 of 4. All three have keyless or page-captured boards.
 - **Class A:** WSSS is the first candidate (1 of 4). No ground fixes in any run, 100% flight-number callsigns, and a page-driven board.
 - **Class D:** VHHH is still the only candidate with a board (1 of 4). RKSI and RCTP behave like class D but have no board the owner can get.
-- These are probe figures. A sample still needs at least 3 busy hours on different days checked against its board (proposal r4 §5). None of the new candidates has been checked against its board yet.
+- These are probe figures. A sample still needs at least 3 busy hours, on at least 2 different local days (owner, 2026-12-10), checked against its board (proposal r4 §5). None of the new candidates has been checked against its board yet.
 
 ---
 Aircraft position data from [adsb.lol](https://adsb.lol), © adsb.lol contributors, licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Figures, callsigns and times in this note are derived from it and are shared under the same licence.
