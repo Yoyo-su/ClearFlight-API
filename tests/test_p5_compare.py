@@ -208,6 +208,21 @@ def test_coincidence_with_excluded_rows_in_the_window_is_not_measurable():
     assert c["-3h"]["measurable"] and not p5.coincidence_passes(c)
 
 
+def test_coincidence_unresolved_row_blocks_every_later_window():
+    # Listed but never seen moving: it may have gone at any time from
+    # possible_from on, so a window far after its schedule isn't measurable.
+    d = [det("AAL100", 10)]
+    late = {
+        **board("XX900", -200, time_type="dep_scheduled"),
+        "possible_from": at(-260),
+    }
+    c = coinc(d, day_board() + [late], actual_kinds={"departure"})
+    assert not c["+3h"]["measurable"] and not c["-3h"]["measurable"]
+    early = {**late, "possible_from": at(260)}  # could only move after both windows
+    c = coinc(d, day_board() + [early], actual_kinds={"departure"})
+    assert c["+3h"]["measurable"] and c["-3h"]["measurable"]
+
+
 def test_coincidence_counts_typeless_fits_as_possible_on_a_typed_board():
     # Round 3: the shifted A320 is fitted only by a row with no type. With the
     # type known it might match, so it counts against the 1% (owner: upper bound).

@@ -336,20 +336,30 @@ def kansai(board_dir: str, iata: str) -> list[dict]:
 
 
 # -- P5' boards (r4): several captures by scripts/p5_board_capture.mjs, merged.
-# A capture is a folder with captured_utc.txt and the board's saved answers;
-# BOARD_DIR is one capture or a folder of them. Each capture is taken as
-# complete, per movement kind, over
-#   [max(captured - BACK, earliest scheduled) + MAX_DELAY,
-#    min(captured - LAG, latest scheduled - MAX_EARLY)]
-# BACK: how far back the board lists flights; MAX_DELAY / MAX_EARLY: a flight
-# moving more than this after / before its schedule may sit outside the
-# capture; LAG: actual times reach the board within this. The declared
-# coverage is the longest stretch the captures' spans cover without a gap.
-# A flight seen only without an actual time stays a scheduled-only row, which
-# makes the coincidence check unmeasurable wherever it falls.
-MAX_DELAY = timedelta(hours=2)
-MAX_EARLY = timedelta(hours=1)
-LAG = timedelta(minutes=30)
+# A capture is a folder with captured_utc.txt and the board's saved answers
+# (rN.json, with the request that fetched it in rN.json.request); BOARD_DIR is
+# one capture or a folder of them.
+#
+# Coverage rests on evidence, not assumed limits (review 2026-12-10):
+# - Listing: each capture is a complete listing of flights scheduled over a
+#   span: SFO and DFW give one answer per capture, listing from BACK before
+#   the capture (or the earliest row, if later) to the latest row; Changi only
+#   over the pages "Show earlier flights" chained by next_token. A flight
+#   scheduled in the union of these spans (longest gap-free run) was listed.
+# - Movement: a flight scheduled outside the run can still move inside it by
+#   being late or early. The margins are the largest delay and earliness any
+#   resolved flight of that kind on the board shows, at least MIN_DELAY and
+#   MIN_EARLY. Coverage per kind: [run start + delay, min(run end - early,
+#   last capture - lag)], lag being the largest posting lag seen between
+#   captures (at least MIN_LAG).
+# - Resolution: a listed flight never seen with an actual time could have
+#   moved any time from max(scheduled - early, last capture listing it - lag):
+#   its row says so in possible_from, and the coincidence check counts it as
+#   missing evidence wherever that reaches.
+# A flight a later capture reports cancelled is dropped.
+MIN_DELAY = timedelta(hours=2)
+MIN_EARLY = timedelta(hours=1)
+MIN_LAG = timedelta(minutes=30)
 
 
 def captures(board_dir: str) -> list[tuple[datetime, str]]:
@@ -361,49 +371,102 @@ def captures(board_dir: str) -> list[tuple[datetime, str]]:
     )
 
 
-def answers(capture_dir: str) -> list:
-    return [
-        json.load(open(p))
-        for p in sorted(
-            glob.glob(os.path.join(capture_dir, "r*.json")),
-            key=lambda p: int(os.path.basename(p)[1:-5]),
-        )
-    ]
+def answers(capture_dir: str) -> list[tuple[dict, str | None]]:
+    """[(answer, request body or None)] in file order."""
+    out = []
+    for p in sorted(
+        glob.glob(os.path.join(capture_dir, "r*.json")),
+        key=lambda p: int(os.path.basename(p)[1:-5]),
+    ):
+        req = p + ".request"
+        out.append((json.load(open(p)), open(req).read() if os.path.exists(req) else None))
+    return out
 
 
-def merged(board_dir: str, read_one, back: timedelta | None) -> dict:
-    """read_one(capture_dir) -> [(key, row, scheduled)]. A flight's row comes
-    from the latest capture that has it with an actual time, else the latest."""
-    best: dict = {}
-    spans: dict[str, list] = {}
-    for when, d in captures(board_dir):
-        by_kind: dict[str, list[datetime]] = {}
-        for key, row, sched in read_one(d):
-            by_kind.setdefault(row["kind"], []).append(sched)
-            actual = not row["time_type"].endswith("scheduled")
-            old = best.get(key)
-            if old is None or actual or not old[0]:
-                best[key] = (actual, row)
-        for kind, scheds in by_kind.items():
-            lo = min(scheds) if back is None else max(when - back, min(scheds))
-            hi = min(when - LAG, max(scheds) - MAX_EARLY)
-            if lo + MAX_DELAY < hi:
-                spans.setdefault(kind, []).append((lo + MAX_DELAY, hi))
+def longest_run(spans: list[tuple[datetime, datetime]]) -> tuple[datetime, datetime] | None:
+    runs: list[list] = []
+    for a, b in sorted(spans):
+        if runs and a <= runs[-1][1]:
+            runs[-1][1] = max(runs[-1][1], b)
+        else:
+            runs.append([a, b])
+    return tuple(max(runs, key=lambda r: r[1] - r[0])) if runs else None
+
+
+def merged(board_dir: str, read_one) -> dict:
+    """read_one(capture_dir, captured) -> (entries, listing): entries are
+    (key, row, scheduled, cancelled); listing is {kind: (from, to)}, the
+    scheduled span the capture lists completely (empty if it can't show one).
+    A flight's row comes from the latest capture with an actual time, else the
+    latest; its designators are those of every capture."""
+    caps = captures(board_dir)
+    rows: dict = {}
+    flights: dict = {}
+    seen: dict = {}  # key -> [(captured, resolved, cancelled)]
+    listings: dict[str, list] = {}
+    for when, d in caps:
+        entries, listing = read_one(d, when)
+        for kind, span in listing.items():
+            listings.setdefault(kind, []).append(span)
+        for key, row, sched, cancelled in entries:
+            resolved = not row["time_type"].endswith("scheduled")
+            seen.setdefault(key, []).append((when, resolved, cancelled))
+            if cancelled:
+                continue
+            flights.setdefault(key, {}).update(dict.fromkeys(row["flight"].split("/")))
+            old = rows.get(key)
+            if old is None or resolved or not old[0]:
+                rows[key] = (resolved, row, sched)
+    delay = {k: MIN_DELAY for k in ("departure", "arrival")}
+    early = {k: MIN_EARLY for k in ("departure", "arrival")}
+    lag = MIN_LAG
+    out = []
+    for key, (resolved, row, sched) in rows.items():
+        history = seen[key]
+        if history[-1][2]:
+            continue  # the latest capture listing it says cancelled
+        row = {**row, "flight": "/".join(flights[key])}
+        k = row["kind"]
+        if resolved:
+            delay[k] = max(delay[k], row["time"] - sched)
+            early[k] = max(early[k], sched - row["time"])
+            first = next(w for w, r, _ in history if r)
+            for w, r, _ in history:
+                if not r and row["time"] < w < first:
+                    lag = max(lag, w - row["time"])
+        out.append((key, row, sched))
+    rows_out = []
+    for key, row, sched in out:
+        if row["time_type"].endswith("scheduled"):
+            last = max(w for w, r, c in seen[key] if not c)
+            row["possible_from"] = max(sched - early[row["kind"]], last - lag)
+        rows_out.append(row)
     coverage = {}
-    for kind, ss in spans.items():
-        runs: list[list] = []
-        for a, b in sorted(ss):
-            if runs and a <= runs[-1][1]:
-                runs[-1][1] = max(runs[-1][1], b)
-            else:
-                runs.append([a, b])
-        a, b = max(runs, key=lambda r: r[1] - r[0])
-        coverage[kind] = (a, b)
-    return {"rows": [r for _, r in best.values()], "coverage": coverage}
+    last_capture = caps[-1][0] if caps else None
+    for kind, spans in listings.items():
+        run = longest_run(spans)
+        a, b = run[0] + delay[kind], min(run[1] - early[kind], last_capture - lag)
+        if a < b:
+            coverage[kind] = (a, b)
+    margins = {"delay": delay, "early": early, "lag": lag}
+    return {"rows": rows_out, "coverage": coverage,
+            "margins": {k: {m: str(v) for m, v in d.items()} if isinstance(d, dict) else str(d)
+                        for k, d in margins.items()}}  # fmt: skip
 
 
 def designators(*codes) -> str:
     return "/".join(dict.fromkeys(c.strip().upper() for c in codes if c and c.strip()))
+
+
+def one_answer_listing(ans, entries, when, back) -> dict:
+    """A single successful answer lists from max(when - back, earliest row) to
+    the latest row, per kind; anything else shows no listing."""
+    if len(ans) != 1:
+        return {}
+    by_kind: dict[str, list] = {}
+    for _, row, sched, _ in entries:
+        by_kind.setdefault(row["kind"], []).append(sched)
+    return {k: (max(when - back, min(s)), max(s)) for k, s in by_kind.items()}
 
 
 def sfo(board_dir: str, iata: str) -> dict:
@@ -413,22 +476,23 @@ def sfo(board_dir: str, iata: str) -> dict:
     scheduled time."""
     del iata
 
-    def read_one(d):
+    def read_one(d, when):
+        ans = answers(d)
         out = []
-        for page in answers(d):
+        for page, _ in ans:
             for f in page.get("data", []):
-                if f.get("is_code_share") or "cancel" in (f.get("remark") or "").lower():
+                if f.get("is_code_share"):
                     continue
                 kind = "departure" if f["flight_kind"] == "Departure" else "arrival"
                 sched = instant(f["scheduled_aod_time"])
                 if f.get("actual_aod_time"):
-                    when, ttype = instant(f["actual_aod_time"]), SFO_AOD[kind]
+                    t, ttype = instant(f["actual_aod_time"]), SFO_AOD[kind]
                 elif f.get("actual_in_off_block_time"):
-                    when, ttype = instant(f["actual_in_off_block_time"]), (
+                    t, ttype = instant(f["actual_in_off_block_time"]), (
                         "offblock" if kind == "departure" else "onblock"
                     )
                 else:
-                    when, ttype = sched, f"{kind[:3]}_scheduled"
+                    t, ttype = sched, f"{kind[:3]}_scheduled"
                 code = (f.get("airline") or {}).get("iata_code") or ""
                 flight = designators(
                     f"{code}{f['flight_number']}",
@@ -439,49 +503,81 @@ def sfo(board_dir: str, iata: str) -> dict:
                 )
                 out.append(
                     (f["flight_id"],
-                     {"flight": flight, "id": None, "airline": None, "kind": kind, "time": when, "time_type": ttype,
+                     {"flight": flight, "id": None, "airline": None, "kind": kind, "time": t, "time_type": ttype,
                       "type": (f.get("aircraft_transport_type") or {}).get("icao_code"), "status": f.get("remark")},
-                     sched)
+                     sched, "cancel" in (f.get("remark") or "").lower())
                 )  # fmt: skip
-        return out
+        return out, one_answer_listing(ans, out, when, timedelta(hours=4))
 
-    return merged(board_dir, read_one, timedelta(hours=4))
+    return merged(board_dir, read_one)
 
 
 def dfw(board_dir: str, iata: str) -> dict:
     """api.dfwairport.mobi flights feed (epoch seconds): operating flights only,
-    no aircraft type. Lists roughly from 4 h 45 min back by best-known time;
-    BACK is set shorter."""
+    no aircraft type, the local day only. Lists roughly from 4 h 45 min back by
+    best-known time; BACK is set shorter."""
     del iata
 
-    def read_one(d):
+    def read_one(d, when):
+        ans = answers(d)
         out = []
-        for page in answers(d):
+        for page, _ in ans:
             for f in (page.get("data") or {}).get("flights", []):
-                if f.get("isDeleted") or f.get("status") == "Canceled":
-                    continue
                 kind = "arrival" if f["arrival"] else "departure"
                 sched = datetime.fromtimestamp(f["scheduledTimestamp"], timezone.utc)
                 if f.get("actualTimestamp"):
-                    when = datetime.fromtimestamp(f["actualTimestamp"], timezone.utc)
+                    t = datetime.fromtimestamp(f["actualTimestamp"], timezone.utc)
                     ttype = DFW_ACTUAL[kind]
                 else:
-                    when, ttype = sched, f"{kind[:3]}_scheduled"
+                    t, ttype = sched, f"{kind[:3]}_scheduled"
                 out.append(
                     (f["id"],
                      {"flight": designators(f.get("operatingAirlineFlightNumber"), f.get("codeShareFlightNumber")),
-                      "id": None, "airline": None, "kind": kind, "time": when, "time_type": ttype, "type": None,
+                      "id": None, "airline": None, "kind": kind, "time": t, "time_type": ttype, "type": None,
                       "status": f.get("status")},
-                     sched)
+                     sched, bool(f.get("isDeleted")) or f.get("status") == "Canceled")
                 )  # fmt: skip
-        return out
+        return out, one_answer_listing(ans, out, when, timedelta(hours=4, minutes=30))
 
-    return merged(board_dir, read_one, timedelta(hours=4, minutes=30))
+    return merged(board_dir, read_one)
+
+
+CHANGI_TOKEN = re.compile(r'next_token:\s*"([^"]+)"')
+CHANGI_DIRECTION = re.compile(r'direction:\s*"(\w+)"')
+CHANGI_PREV = re.compile(r'prev:\s*"true"')
+
+
+def changi_chain(ans) -> dict[str, list[dict]]:
+    """Per direction, the pages "Show earlier flights" fetched, in order, as
+    far as each request carries the previous page's next_token. The first one
+    (prev, no token) starts below the opening page."""
+    pages: dict[str, list] = {}
+    for page, req in ans:
+        g = (page.get("data") or {}).get("getFlights") or {}
+        try:
+            query = json.loads(req or "")["query"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not CHANGI_PREV.search(query):
+            continue
+        m, tok = CHANGI_DIRECTION.search(query), CHANGI_TOKEN.search(query)
+        if m and g.get("flights"):
+            pages.setdefault(m.group(1).lower(), []).append((tok.group(1) if tok else None, g))
+    chains = {}
+    for direction, ps in pages.items():
+        chain = [g for tok, g in ps if tok is None][:1]
+        while chain:
+            nxt = [g for tok, g in ps if tok is not None and tok == chain[-1].get("next_token")]
+            if not nxt:
+                break
+            chain.append(nxt[0])
+        chains[direction] = chain
+    return chains
 
 
 def changi(board_dir: str, iata: str) -> dict:
-    """Changi GraphQL pages (local SGT, UTC+8), each capture paged back with
-    "Show earlier flights", so a capture covers its own pages' schedule span.
+    """Changi GraphQL pages (local SGT, UTC+8), one day per capture, paged back
+    with "Show earlier flights"; the listing is the chained pages only.
     Departures carry only an off-block time; arrivals an actual time."""
     del iata
     sgt = timezone(timedelta(hours=8))
@@ -489,30 +585,41 @@ def changi(board_dir: str, iata: str) -> dict:
     def local(s: str) -> datetime:
         return datetime.strptime(s, "%Y-%m-%d %H:%M").replace(tzinfo=sgt).astimezone(timezone.utc)
 
-    def read_one(d):
-        out = []
-        for page in answers(d):
-            for f in ((page.get("data") or {}).get("getFlights") or {}).get("flights", []):
-                if "cancel" in (f.get("flight_status") or "").lower():
-                    continue
-                kind = "departure" if f["direction"] == "DEP" else "arrival"
-                sched = local(f"{f['scheduled_date']} {f['scheduled_time']}")
-                if kind == "departure" and f.get("offblock_timestamp"):
-                    when, ttype = local(f["offblock_timestamp"]), "offblock"
-                elif kind == "arrival" and f.get("actual_timestamp"):
-                    when, ttype = local(f["actual_timestamp"]), CHANGI_ARR_ACTUAL
-                else:
-                    when, ttype = sched, f"{kind[:3]}_scheduled"
-                out.append(
-                    ((kind, f["flight_number"], f["scheduled_date"]),
-                     {"flight": designators(f["flight_number"], *(f.get("slave_flights") or [])),
-                      "id": None, "airline": None, "kind": kind, "time": when, "time_type": ttype,
-                      "type": f.get("aircraft_type"), "status": f.get("flight_status")},
-                     sched)
-                )  # fmt: skip
-        return out
+    def sched_of(f):
+        return local(f"{f['scheduled_date']} {f['scheduled_time']}")
 
-    return merged(board_dir, read_one, None)
+    def read_one(d, when):
+        del when
+        ans = answers(d)
+        out = []
+        for page, _ in ans:
+            for f in ((page.get("data") or {}).get("getFlights") or {}).get("flights", []):
+                kind = "departure" if f["direction"] == "DEP" else "arrival"
+                sched = sched_of(f)
+                if kind == "departure" and f.get("offblock_timestamp"):
+                    t, ttype = local(f["offblock_timestamp"]), "offblock"
+                elif kind == "arrival" and f.get("actual_timestamp"):
+                    t, ttype = local(f["actual_timestamp"]), CHANGI_ARR_ACTUAL
+                else:
+                    t, ttype = sched, f"{kind[:3]}_scheduled"
+                out.append(
+                    ((kind, f["flight_number"], f["scheduled_date"], f["scheduled_time"]),
+                     {"flight": designators(f["flight_number"], *(f.get("slave_flights") or [])),
+                      "id": None, "airline": None, "kind": kind, "time": t, "time_type": ttype,
+                      "type": f.get("aircraft_type"), "status": f.get("flight_status")},
+                     sched, "cancel" in (f.get("flight_status") or "").lower())
+                )  # fmt: skip
+        listing = {}
+        for direction, chain in changi_chain(ans).items():
+            if chain:
+                scheds = [sched_of(f) for g in chain for f in g["flights"]]
+                top = max(sched_of(f) for f in chain[0]["flights"])
+                # strictly inside: a flight at an end time may sort onto a page not fetched
+                listing["departure" if direction == "dep" else "arrival"] = (
+                    min(scheds) + timedelta(minutes=1), top - timedelta(minutes=1))
+        return out, listing
+
+    return merged(board_dir, read_one)
 
 
 # Actual-time types, measured in the dry runs against detections (S23); until
@@ -521,6 +628,7 @@ SFO_AOD = {"departure": "dep_unknown", "arrival": "arr_unknown"}
 DFW_ACTUAL = {"departure": "dep_unknown", "arrival": "arr_unknown"}
 CHANGI_ARR_ACTUAL = "arr_unknown"
 
+R4_ONLY = {"sfo", "dfw", "changi"}
 BOARDS = {"heathrow": heathrow, "jfk": jfk, "kansai": kansai, "sfo": sfo, "dfw": dfw, "changi": changi}
 
 # -- Matching
@@ -682,6 +790,15 @@ def match_r4(
     return out, unid
 
 
+def could_move_in(b: dict, lo: datetime, hi: datetime) -> bool:
+    """A row without an actual time could have moved in [lo, hi]: from its
+    possible_from on, if the reader gives one (it may be late without limit),
+    else at its scheduled time."""
+    if "possible_from" in b:
+        return b["possible_from"] <= hi
+    return lo <= b["time"] <= hi
+
+
 def coincidence(
     det: list[dict],
     board: list[dict],
@@ -697,8 +814,8 @@ def coincidence(
     A direction is measurable only if, for each
     movement kind among the detections, the board reader declared its capture
     complete over the whole range a shifted detection could match (shifted
-    times widened by the tolerances), and no row of that kind in that range is
-    excluded for lacking an actual time. The check needs both directions."""
+    times widened by the tolerances), and no row of that kind without an
+    actual time could have moved in that range. The check needs both directions."""
     sub = [det[i] for i in hour]
     typed_board = any(norm_type(b["type"]) for b in board)
     out = {}
@@ -715,9 +832,7 @@ def coincidence(
             if span is None or not (span[0] <= lo and hi <= span[1]):
                 measurable = False
             elif any(
-                b["kind"] == kind
-                and lo <= b["time"] <= hi
-                and excluded(b, actual_kinds)
+                b["kind"] == kind and excluded(b, actual_kinds) and could_move_in(b, lo, hi)
                 for b in board
             ):
                 measurable = False
@@ -763,6 +878,9 @@ def main() -> int:
     if any(a.startswith("--") for a in args) or len(args) != 6 or args[0] not in BOARDS:
         print(__doc__, file=sys.stderr)
         return 64
+    if args[0] in R4_ONLY and rules != "r4":
+        print(f"{args[0]}: this board's rows carry flight designators for --rules=r4 only", file=sys.stderr)
+        return 64
     kind, det_path, rec_dir, board_dir, iata, hour = args[:6]
     start = utc(hour)
     end = start + HOUR
@@ -776,6 +894,7 @@ def main() -> int:
     # for: {"rows": [...], "coverage": {"departure": (from, to), ...}}.
     board = loaded["rows"] if isinstance(loaded, dict) else loaded
     coverage = loaded.get("coverage", {}) if isinstance(loaded, dict) else {}
+    margins = loaded.get("margins") if isinstance(loaded, dict) else None
     board_has_types = any(
         norm_type(b["type"]) if rules == "r4" else b["type"] for b in board
     )
@@ -881,7 +1000,8 @@ def main() -> int:
         checks = hour_checks(
             combined, coinc, bool(hour_kinds) and hour_kinds <= actual_kinds
         )
-        extra = {"coincidence": coinc, "hour_checks": checks,
+        extra = {"coincidence": coinc, "hour_checks": checks, "board_margins": margins,
+                 "board_coverage": {k: [a.isoformat(), b.isoformat()] for k, (a, b) in coverage.items()},
                  "actual_times_by_kind": {k: k in actual_kinds for k in sorted(hour_kinds)}}  # fmt: skip
     result = {
         "rule": (
