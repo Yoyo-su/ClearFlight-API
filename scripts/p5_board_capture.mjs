@@ -28,7 +28,12 @@ const PAGES = {
 };
 
 const [, , board, out, backTo] = process.argv;
-if (!PAGES[board] || !out || (backTo && (board !== "changi" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z$/.test(backTo)))) {
+const exactUtc = (s) => {
+  const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d)(:\d\d)?Z$/.exec(s ?? "");
+  const t = m && new Date(s);
+  return Boolean(t && !isNaN(t) && t.toISOString().slice(0, 16) === m[1]);
+};
+if (!PAGES[board] || !out || (backTo && (board !== "changi" || !exactUtc(backTo)))) {
   console.error("usage: p5_board_capture.mjs sfo|dfw|changi OUT [BACK_TO_UTC]");
   process.exit(64);
 }
@@ -43,8 +48,8 @@ const browser = await chromium.launch();
 try {
   for (const [url, wanted] of PAGES[board]) {
     const page = await browser.newPage({ userAgent: UA, timezoneId: ZONES[board] });
-    const earliest = [];
     const pending = [];
+    const saved = n;
     page.on("response", (r) => {
       if (!wanted.test(r.url())) return;
       pending.push(save(r));
@@ -61,11 +66,6 @@ try {
         fs.writeFileSync(path.join(out, name), body);
         fs.writeFileSync(path.join(out, `${name}.request`), r.request().postData() ?? "");
         index.push(`${name} ${body.length} ${r.status()} ${r.url().slice(0, 160)}`);
-        if (board === "changi") {
-          for (const f of JSON.parse(body)?.data?.getFlights?.flights ?? []) {
-            earliest.push(`${f.scheduled_date}T${f.scheduled_time}:00+08:00`);
-          }
-        }
       } catch (e) {
         index.push(`error ${String(e).slice(0, 120)} ${url}`);
         problems.push(`answer not saved: ${String(e).slice(0, 80)}`);
@@ -78,28 +78,57 @@ try {
     }
     await page.waitForTimeout(3000);
     if (board === "changi" && backTo) {
+      // Follow the "earlier" chain only: each click's answer must be the page
+      // the previous one's next_token asks for (the reader checks this too).
       const target = new Date(backTo).getTime();
-      let reached = false;
-      for (let click = 0; click <= 40; click++) {
-        await Promise.all(pending);
-        const first = Math.min(...earliest.map((t) => new Date(t).getTime()));
-        if (first <= target) {
-          reached = true;
-          break;
+      const query = (r) => {
+        try {
+          return JSON.parse(r.request().postData() ?? "").query ?? "";
+        } catch {
+          return "";
         }
-        if (click === 40) break;
+      };
+      let cursor = null;
+      let first = Infinity;
+      let reached = false;
+      for (let click = 0; click < 40 && !reached; click++) {
         const button = page.getByText(/show earlier flights/i).first();
         if (!(await button.isVisible().catch(() => false))) {
           index.push(`no earlier button after ${click} clicks ${url}`);
           break;
         }
-        await button.click();
-        await page.waitForTimeout(2500);
+        let resp;
+        try {
+          [resp] = await Promise.all([
+            page.waitForResponse((r) => wanted.test(r.url()) && /prev:\s*"true"/.test(query(r)), { timeout: 20000 }),
+            button.click(),
+          ]);
+        } catch (e) {
+          problems.push(`${url}: no answer to click ${click}`);
+          break;
+        }
+        const token = /next_token:\s*"([^"]+)"/.exec(query(resp))?.[1] ?? null;
+        if (token !== cursor) {
+          problems.push(`${url}: click ${click} answered out of chain`);
+          break;
+        }
+        const g = (await resp.json().catch(() => null))?.data?.getFlights;
+        if (!g?.flights?.length) {
+          problems.push(`${url}: empty page at click ${click}`);
+          break;
+        }
+        cursor = g.next_token;
+        for (const f of g.flights) {
+          first = Math.min(first, new Date(`${f.scheduled_date}T${f.scheduled_time}:00+08:00`).getTime());
+        }
+        reached = first <= target;
+        await page.waitForTimeout(2000);
       }
-      if (!reached) problems.push(`${url}: earliest flight later than ${backTo}`);
+      if (!reached) problems.push(`${url}: chained pages don't reach ${backTo}`);
     }
     await page.waitForTimeout(1000);
     await Promise.all(pending);
+    if (saved === n) problems.push(`${url}: no answer saved`);
     await page.close();
   }
 } finally {

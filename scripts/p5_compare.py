@@ -350,12 +350,14 @@ def kansai(board_dir: str, iata: str) -> list[dict]:
 #   being late or early. The margins are the largest delay and earliness any
 #   resolved flight of that kind on the board shows, at least MIN_DELAY and
 #   MIN_EARLY. Coverage per kind: [run start + delay, min(run end - early,
-#   last capture - lag)], lag being the largest posting lag seen between
-#   captures (at least MIN_LAG).
+#   last capture listing the kind - lag)], lag bounding every posting delay
+#   seen (at least MIN_LAG).
 # - Resolution: a listed flight never seen with an actual time could have
-#   moved any time from max(scheduled - early, last capture listing it - lag):
-#   its row says so in possible_from, and the coincidence check counts it as
-#   missing evidence wherever that reaches.
+#   moved any time from scheduled - early: its row says so in possible_from,
+#   and the coincidence check counts it as missing evidence from there on.
+# The margins are the board's own extremes that day, so coverage is
+# conditional: a flight the board never listed that ran later or earlier than
+# any it shows could still be missing. Results say so (coincidence "basis").
 # A flight a later capture reports cancelled is dropped.
 MIN_DELAY = timedelta(hours=2)
 MIN_EARLY = timedelta(hours=1)
@@ -404,10 +406,12 @@ def merged(board_dir: str, read_one) -> dict:
     flights: dict = {}
     seen: dict = {}  # key -> [(captured, resolved, cancelled)]
     listings: dict[str, list] = {}
+    listed_at: dict[str, datetime] = {}  # last capture listing the kind
     for when, d in caps:
         entries, listing = read_one(d, when)
         for kind, span in listing.items():
             listings.setdefault(kind, []).append(span)
+            listed_at[kind] = when
         for key, row, sched, cancelled in entries:
             resolved = not row["time_type"].endswith("scheduled")
             seen.setdefault(key, []).append((when, resolved, cancelled))
@@ -430,22 +434,22 @@ def merged(board_dir: str, read_one) -> dict:
         if resolved:
             delay[k] = max(delay[k], row["time"] - sched)
             early[k] = max(early[k], sched - row["time"])
+            # still without its time after moving: it posted by the first
+            # capture showing it, so that capture bounds this flight's lag
             first = next(w for w, r, _ in history if r)
-            for w, r, _ in history:
-                if not r and row["time"] < w < first:
-                    lag = max(lag, w - row["time"])
+            if any(not r and row["time"] < w < first for w, r, _ in history):
+                lag = max(lag, first - row["time"])
         out.append((key, row, sched))
     rows_out = []
     for key, row, sched in out:
         if row["time_type"].endswith("scheduled"):
-            last = max(w for w, r, c in seen[key] if not c)
-            row["possible_from"] = max(sched - early[row["kind"]], last - lag)
+            # its lag is unknown, so no capture rules out an earlier move
+            row["possible_from"] = sched - early[row["kind"]]
         rows_out.append(row)
     coverage = {}
-    last_capture = caps[-1][0] if caps else None
     for kind, spans in listings.items():
         run = longest_run(spans)
-        a, b = run[0] + delay[kind], min(run[1] - early[kind], last_capture - lag)
+        a, b = run[0] + delay[kind], min(run[1] - early[kind], listed_at[kind] - lag)
         if a < b:
             coverage[kind] = (a, b)
     margins = {"delay": delay, "early": early, "lag": lag}
@@ -565,11 +569,15 @@ def changi_chain(ans) -> dict[str, list[dict]]:
             pages.setdefault(m.group(1).lower(), []).append((tok.group(1) if tok else None, g))
     chains = {}
     for direction, ps in pages.items():
-        chain = [g for tok, g in ps if tok is None][:1]
+        starts = [g for tok, g in ps if tok is None]
+        chain = starts if len(starts) == 1 else []  # several starts: ambiguous
+        used: set = set()
         while chain:
-            nxt = [g for tok, g in ps if tok is not None and tok == chain[-1].get("next_token")]
-            if not nxt:
-                break
+            cursor = chain[-1].get("next_token")
+            nxt = [g for tok, g in ps if tok is not None and tok == cursor]
+            if cursor in used or len(nxt) != 1:
+                break  # end, a repeated cursor or an ambiguous one
+            used.add(cursor)
             chain.append(nxt[0])
         chains[direction] = chain
     return chains
@@ -1000,7 +1008,10 @@ def main() -> int:
         checks = hour_checks(
             combined, coinc, bool(hour_kinds) and hour_kinds <= actual_kinds
         )
-        extra = {"coincidence": coinc, "hour_checks": checks, "board_margins": margins,
+        basis = None if margins is None else (
+            "conditional: each capture lists the board completely over its listing span, and no flight "
+            "the board never listed ran later or earlier than the board_margins")
+        extra = {"coincidence": coinc, "coincidence_basis": basis, "hour_checks": checks, "board_margins": margins,
                  "board_coverage": {k: [a.isoformat(), b.isoformat()] for k, (a, b) in coverage.items()},
                  "actual_times_by_kind": {k: k in actual_kinds for k in sorted(hour_kinds)}}  # fmt: skip
     result = {

@@ -115,13 +115,16 @@ def test_merge_keeps_a_flight_reinstated_after_a_cancellation(tmp_path):
     assert set(sfo_rows(tmp_path)) == {"UA9/KQ7268"}
 
 
-def test_unresolved_row_could_move_from_its_last_listing_less_lag(tmp_path):
-    s = C0 - HOUR
+def test_unresolved_row_could_move_any_time_from_its_schedule(tmp_path):
+    # Listed at 16:00 without a time: it may have moved at 14:10 and posted
+    # late, so a later listing doesn't narrow when it could have moved.
+    s = C0 - 2 * HOUR
     capture(tmp_path, "c1", C0, {"data": [sfo_row("UA/1/D/x", sched=s)]})
     capture(tmp_path, "c2", C0 + HOUR, {"data": [sfo_row("UA/1/D/x", sched=s)]})
     (row,) = p5.sfo(str(tmp_path), "SFO")["rows"]
     assert row["time_type"] == "dep_scheduled"
-    assert row["possible_from"] == C0 + HOUR - p5.MIN_LAG
+    assert row["possible_from"] == s - p5.MIN_EARLY
+    assert p5.could_move_in(row, s + 10 * MIN, s + 20 * MIN)
 
 
 def test_unresolved_row_could_move_early_before_its_listing(tmp_path):
@@ -218,8 +221,8 @@ def test_early_margin_grows_with_the_earliest_flight_seen(tmp_path):
     assert sfo_coverage(tmp_path / "b")["departure"][1] == C0 + 9 * HOUR - 3 * HOUR
 
 
-def test_lag_margin_grows_with_a_late_posted_actual_time(tmp_path):
-    t = C0 - 50 * MIN  # moved 50 min before c1, which still had no time
+def test_lag_margin_grows_to_bound_a_late_posted_actual_time(tmp_path):
+    t = C0 - 50 * MIN  # moved 50 min before c1, which still had no time; c2 has it
     capture(
         tmp_path,
         "c1",
@@ -233,10 +236,16 @@ def test_lag_margin_grows_with_a_late_posted_actual_time(tmp_path):
         {"data": spread(C0 - 3 * HOUR, 12) + [sfo_row("UA/800/D/x", sched=t, aod=t)]},
     )
     out = p5.sfo(str(tmp_path), "SFO")
-    assert out["margins"]["lag"] == "0:50:00"
-    assert out["coverage"]["departure"][1] == C0 + HOUR - 50 * MIN
-    unresolved = next(r for r in out["rows"] if "possible_from" in r)
-    assert unresolved["possible_from"] <= C0 + HOUR - 50 * MIN
+    assert out["margins"]["lag"] == "1:50:00"  # posted by c2 at the latest
+    assert out["coverage"]["departure"][1] == C0 + HOUR - 110 * MIN
+
+
+def test_coverage_ends_at_the_last_capture_listing_the_kind(tmp_path):
+    capture(tmp_path, "c1", C0, {"data": spread(C0 - 4 * HOUR, 12)})
+    capture(
+        tmp_path, "c2", C0 + 3 * HOUR, {"data": spread(C0 - HOUR, 12)}, {"data": []}
+    )  # two answers
+    assert sfo_coverage(tmp_path)["departure"][1] == C0 - p5.MIN_LAG
 
 
 def test_capture_with_more_than_one_answer_lists_nothing(tmp_path):
@@ -436,3 +445,42 @@ def test_new_boards_need_r4(monkeypatch, board):
         ["p5_compare.py", board, "d.json", "rec", "b", "X", "2026-12-08T10:00:00Z"],
     )
     assert p5.main() == 64
+
+
+def test_changi_chain_stops_at_a_repeated_cursor(tmp_path):
+    first = C0 + 4 * HOUR
+    pages = changi_pages(first, 3, per_page=12)
+    page1, _ = pages[1]
+    page1["data"]["getFlights"]["next_token"] = "T0"  # points back at itself
+    pages[2] = (pages[2][0], changi_request(token="T9"))
+    capture(tmp_path, "c1", C0 + 6 * HOUR, *pages)
+    cov = p5.changi(str(tmp_path), "SIN")["coverage"]  # returns: no endless loop
+    assert cov["departure"][0] == first - 23 * 15 * MIN + MIN + p5.MIN_DELAY
+
+
+def test_changi_chain_with_two_starts_lists_nothing(tmp_path):
+    pages = changi_pages(C0, 3, per_page=12)
+    pages.append(
+        (changi_page(changi_row("XX1", sched=sgt(C0))), changi_request(token=None))
+    )
+    capture(tmp_path, "c1", C0 + 6 * HOUR, *pages)
+    assert p5.changi(str(tmp_path), "SIN")["coverage"] == {}
+
+
+def test_changi_revised_cancellation_leaves_missing_evidence(tmp_path):
+    # SQ1 listed for 20:00, then cancelled under a revised 20:30: the 20:00
+    # row stays without a time, which blocks the windows after it.
+    capture(
+        tmp_path,
+        "c1",
+        C0,
+        changi_page(changi_row("SQ1", sched="2026-12-08 20:00", status="Scheduled")),
+    )
+    capture(
+        tmp_path,
+        "c2",
+        C0 + HOUR,
+        changi_page(changi_row("SQ1", sched="2026-12-08 20:30", status="Cancelled")),
+    )
+    (row,) = p5.changi(str(tmp_path), "SIN")["rows"]
+    assert row["time_type"] == "dep_scheduled" and p5.could_move_in(row, C0, C0 + HOUR)
