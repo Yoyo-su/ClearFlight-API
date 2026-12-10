@@ -358,3 +358,21 @@ def test_main_without_r4_keeps_the_old_rule(tmp_path, monkeypatch, capsys):
 def test_main_rejects_bad_arguments(monkeypatch, argv):
     monkeypatch.setattr(sys, "argv", ["p5_compare.py", *argv])
     assert p5.main() == 64
+
+
+def test_main_legacy_keeps_whitespace_board_types(tmp_path, monkeypatch, capsys):
+    # Legacy mode treats a " " board type as a type, as before r4 (no normalising).
+    dets = [movement("a1", "BAW35LF", 20)]
+    flights = [{**board("BA9", 20, type_=" "), "airline": "BAW"}]
+    det_path = tmp_path / "det.json"
+    det_path.write_text(json.dumps(dets))
+    rec = tmp_path / "rec"
+    rec.mkdir()
+    (rec / "p.json").write_text(json.dumps({"ac": [{"hex": "a1", "t": "A320"}]}))
+    monkeypatch.setitem(p5.BOARDS, "fake", lambda _d, _i: flights)
+    monkeypatch.setattr(sys, "argv", ["p5_compare.py", "fake", str(det_path), str(rec),
+                                      str(tmp_path), "XXX", H.isoformat()])  # fmt: skip
+    assert p5.main() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["board_types_available"] is True
+    assert (out["combined"]["unmatched"], out["combined"]["unidentified"]) == (1, 0)

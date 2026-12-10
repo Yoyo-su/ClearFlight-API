@@ -561,7 +561,9 @@ def main() -> int:
     # for: {"rows": [...], "coverage": {"departure": (from, to), ...}}.
     board = loaded["rows"] if isinstance(loaded, dict) else loaded
     coverage = loaded.get("coverage", {}) if isinstance(loaded, dict) else {}
-    board_has_types = any(norm_type(b["type"]) for b in board)
+    board_has_types = any(
+        norm_type(b["type"]) if rules == "r4" else b["type"] for b in board
+    )
     hour_actual = [
         b for b in board if start <= b["time"] < end and not b["time_type"].endswith("scheduled")
     ]  # fmt: skip
