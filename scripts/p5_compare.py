@@ -2,8 +2,13 @@
 number, then airline + aircraft type + movement). Fixed before the fresh
 recordings it is applied to.
 
+With --rules=r4, the P5' identity rules of docs/movement-confidence-proposal.md
+§5 apply instead (no airline tables or aliases), with worst-case false and the
+3-hour coincidence check. The hour checks are per hour; P5 itself is judged on
+an airport's combined hours.
+
 Usage:
-  p5_compare.py BOARD_KIND DETECTED.json RECORDING_DIR BOARD_DIR AIRPORT_IATA HOUR_START_UTC
+  p5_compare.py [--rules=r4] BOARD_KIND DETECTED.json RECORDING_DIR BOARD_DIR AIRPORT_IATA HOUR_START_UTC
     BOARD_KIND: heathrow | jfk
     DETECTED.json: movements from scripts/replay_movements.py --json
     RECORDING_DIR: the raw adsb.lol polls (aircraft type `t` by hex, offline only)
@@ -363,8 +368,117 @@ def match(det: list[dict], board: list[dict]) -> dict[int, tuple[int, int]]:
     return out
 
 
+# -- Proposal r4 §5 identity rules (owner, 2026-11-16): no curated tables.
+
+PLAIN = re.compile(r"[A-Z]{3}0*(\d{1,4})")
+DESIGNATOR = re.compile(r"[A-Z0-9]{2,3}?0*(\d{1,4})")
+COINCIDENCE_SHIFT = timedelta(hours=3)
+
+
+def plain_number(callsign: str | None) -> int | None:
+    """The flight number of a plain flight-number callsign (3 letters + digits)."""
+    m = PLAIN.fullmatch((callsign or "").strip().upper())
+    return int(m.group(1)) if m else None
+
+
+def board_numbers(b: dict) -> set[int]:
+    """Every flight number a board movement is listed under (operating and codeshares)."""
+    if "numbers" in b:
+        return set(b["numbers"])
+    out = set()
+    for code in re.split(r"[/\s]+", b["flight"].upper()):
+        m = DESIGNATOR.fullmatch(code)
+        if m:
+            out.add(int(m.group(1)))
+    return out
+
+
+def in_tolerance(d: dict, b: dict, shift: timedelta = timedelta(0)) -> bool:
+    lo, hi = TOL[b["time_type"]]
+    return d["kind"] == b["kind"] and lo <= d["time"] + shift - b["time"] <= hi
+
+
+def match_r4(
+    det: list[dict], board: list[dict], shift: timedelta = timedelta(0)
+) -> tuple[dict[int, tuple[int, int]], set[int]]:
+    """Returns ({detection: (board flight, rule)}, unidentified detections).
+
+    Rule 1: a plain flight-number callsign matches a board flight listed under
+    the same number, same movement, time within tolerance, whatever the airline
+    prefix; one-to-one, closest time first. Rule 2, on what remains, in
+    detection time order: any other callsign matches on aircraft type only if
+    exactly one still-unmatched board flight fits. A board flight with no type
+    may fit any type, so it can't confirm a match: such a detection is
+    unidentified. No fitting flight at all: unmatched (counts as false).
+    Several: unidentified. A detection with no aircraft type: unidentified."""
+    numbers = [board_numbers(b) for b in board]
+    pairs = sorted(
+        (abs(d["time"] + shift - b["time"]), i, j)
+        for i, d in enumerate(det)
+        if (n := plain_number(d["callsign"])) is not None
+        for j, b in enumerate(board)
+        if n in numbers[j] and in_tolerance(d, b, shift)
+    )
+    out: dict[int, tuple[int, int]] = {}
+    used: set[int] = set()
+    for _, i, j in pairs:
+        if i not in out and j not in used:
+            out[i] = (j, 0)
+            used.add(j)
+    unid: set[int] = set()
+    rest = sorted(
+        (i for i, d in enumerate(det) if plain_number(d["callsign"]) is None),
+        key=lambda i: det[i]["time"],
+    )
+    for i in rest:
+        d = det[i]
+        if not d["type"]:
+            unid.add(i)
+            continue
+        fits = [
+            j
+            for j, b in enumerate(board)
+            if j not in used
+            and in_tolerance(d, b, shift)
+            and (b["type"] is None or b["type"] == d["type"])
+        ]
+        if len(fits) == 1 and board[fits[0]]["type"] == d["type"]:
+            out[i] = (fits[0], 1)
+            used.add(fits[0])
+        elif fits:
+            unid.add(i)
+    return out, unid
+
+
+def coincidence(det: list[dict], board: list[dict], hour: list[int]) -> dict:
+    """Both rules again with the hour's detections shifted 3 h each way. Any
+    match is coincidental. A direction whose shifted window holds no board
+    flight can't show coincidences, so it isn't measurable (not a pass)."""
+    sub = [det[i] for i in hour]
+    out = {}
+    for name, shift in (("+3h", COINCIDENCE_SHIFT), ("-3h", -COINCIDENCE_SHIFT)):
+        times = [d["time"] + shift for d in sub]
+        window = (
+            [b for b in board if min(times) - SLACK <= b["time"] <= max(times) + SLACK]
+            if times
+            else []
+        )
+        matched, _ = match_r4(sub, board, shift)
+        out[name] = {
+            "board_in_window": len(window),
+            "matches": len(matched),
+            "rate": round(len(matched) / len(sub), 3) if sub and window else None,
+        }
+    rates = [v["rate"] for v in out.values() if v["rate"] is not None]
+    out["max_rate"] = max(rates) if rates else None
+    return out
+
+
 def main() -> int:
-    kind, det_path, rec_dir, board_dir, iata, hour = sys.argv[1:7]
+    args = sys.argv[1:]
+    rules = "r4" if "--rules=r4" in args else "2026-11-15"
+    args = [a for a in args if a != "--rules=r4"]
+    kind, det_path, rec_dir, board_dir, iata, hour = args[:6]
     start = utc(hour)
     end = start + HOUR
     types = {}
@@ -394,7 +508,10 @@ def main() -> int:
                     "type": types.get(m["id"]),
                 }
             )
-    matched = match(det, board)
+    if rules == "r4":
+        matched, unid_r4 = match_r4(det, board)
+    else:
+        matched, unid_r4 = match(det, board), set()
     used = {j for j, _ in matched.values()}
 
     def in_hour(t):
@@ -407,7 +524,10 @@ def main() -> int:
             has_actual and b["time_type"].endswith("scheduled")
         )
 
-    def identified(d):
+    def identified(i):
+        d = det[i]
+        if rules == "r4":
+            return i not in unid_r4
         return d["id"] is not None or (
             board_has_types and d["airline"] is not None and d["type"] is not None
         )
@@ -419,7 +539,7 @@ def main() -> int:
             for i, d in enumerate(det)
             if in_hour(d["time"]) and method in (None, d["method"])
         ]
-        unid = [i for i in dh if i not in matched and not identified(det[i])]
+        unid = [i for i in dh if i not in matched and not identified(i)]
         ident = [i for i in dh if i not in unid]
         found = sum(
             1
@@ -432,42 +552,66 @@ def main() -> int:
             "board": len(bh), "matched": found, "found": round(found / len(bh), 3) if bh else None,
             "detections": len(ident), "unmatched": false, "false": round(false / len(ident), 3) if ident else None,
             "unidentified": len(unid),
+            # r4 §5: (unmatched + unidentified) ÷ all detections
+            "worst_case_false": round((false + len(unid)) / len(dh), 3) if dh else None,
         }  # fmt: skip
 
     # §9 (P5-b): a board where under 80% of the hour's movements carry a usable
     # identity (a flight number we can map, or an aircraft type for rule 2) isn't compared.
     hour_board = [b for b in board if counted(b)]
-    with_identity = [
-        b
-        for b in hour_board
-        if b.get("id") or b.get("ids") or (b.get("type") and b.get("airline"))
-    ]
+
+    def has_identity(b):
+        if rules == "r4":  # a flight number (rule 1) or an aircraft type (rule 2)
+            return bool(board_numbers(b) or b.get("type"))
+        return bool(b.get("id") or b.get("ids") or (b.get("type") and b.get("airline")))
+
+    with_identity = [b for b in hour_board if has_identity(b)]
     share = len(with_identity) / len(hour_board) if hour_board else 0.0
     if share < 0.8:
         print(json.dumps({"result": "not assessed", "reason": f"board identity coverage {share:.0%} < 80% (§9)",
                           "board": len(hour_board), "with_identity": len(with_identity)}, indent=1))  # fmt: skip
         return 2
 
+    combined = figures()
+    rule2_name = "aircraft_type" if rules == "r4" else "airline_type"
+    hour_det = [i for i, d in enumerate(det) if in_hour(d["time"])]
+    extra = {}
+    if rules == "r4":
+        coinc = coincidence(det, board, hour_det)
+        checks = {
+            "found >= 90%": combined["found"] is not None and combined["found"] >= 0.9,
+            "false <= 5%": combined["false"] is not None and combined["false"] <= 0.05,
+            "worst_case_false <= 10%": combined["worst_case_false"] is not None
+            and combined["worst_case_false"] <= 0.10,
+            "coincidence <= 1%": coinc["max_rate"] is not None and coinc["max_rate"] <= 0.01,
+        }
+        extra = {"coincidence": coinc, "hour_checks": checks}
     result = {
-        "rule": "§9 2026-11-15: flight number, then airline + aircraft type + movement",
+        "rule": (
+            "proposal r4 §5: plain number any prefix, then unique aircraft type"
+            if rules == "r4"
+            else "§9 2026-11-15: flight number, then airline + aircraft type + movement"
+        ),
+        **extra,
         "board_identity_coverage": round(share, 3),
         "hour": [start.isoformat(), end.isoformat()],
         "evidence": "actual times" if has_actual else "scheduled-time comparison (weaker evidence)",
         "board_types_available": board_has_types,
-        "combined": figures(), "observed": figures("observed"), "inferred": figures("inferred"),
-        "matched_by": {"flight_number": sum(1 for _, h in matched.values() if h == 0), "airline_type": sum(1 for _, h in matched.values() if h == 1)},
+        "combined": combined, "observed": figures("observed"), "inferred": figures("inferred"),
+        "matched_by": {"flight_number": sum(1 for _, h in matched.values() if h == 0),
+                       rule2_name: sum(1 for _, h in matched.values() if h == 1)},
         "missed_board": [
             {"flight": b["flight"], "kind": b["kind"], "time": b["time"].isoformat(), "time_type": b["time_type"], "type": b["type"]}
             for j, b in enumerate(board) if counted(b) and j not in used
         ],
         "unmatched_detections": [
             {"callsign": d["callsign"], "kind": d["kind"], "method": d["method"], "time": d["time"].isoformat(), "type": d["type"],
-             "identified": identified(d)}
+             "identified": identified(i)}
             for i, d in enumerate(det) if in_hour(d["time"]) and i not in matched
         ],
         "matches": [
             {"callsign": det[i]["callsign"], "flight": board[j]["flight"], "kind": board[j]["kind"],
-             "by": "flight_number" if h == 0 else "airline_type",
+             "by": "flight_number" if h == 0 else rule2_name,
              "detected": det[i]["time"].isoformat(), "board": board[j]["time"].isoformat(), "time_type": board[j]["time_type"]}
             for i, (j, h) in sorted(matched.items(), key=lambda x: det[x[0]]["time"]) if in_hour(det[i]["time"])
         ],
