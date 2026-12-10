@@ -72,9 +72,27 @@ One headless page load per public board (as a visitor; no circumvention), record
 - Incheon on Korea's [data.go.kr](https://www.data.go.kr/en/data/15114085/openapi.do) (passenger flight APIs; whether actual times are present is unconfirmed);
 - Taoyuan via Taiwan's TDX ([listing](https://data.gov.tw/en/datasets/161169)).
 
-Both are being probed first, with no key needed, to see whether the airports would qualify (callsign mix ≥ 80%, coverage) before asking the owner to register.
+Both were probed first, with no key needed, to see whether the airports would qualify (callsign mix ≥ 80%, coverage) before asking the owner to register. **Owner, 2026-12-10: registering for these keys is difficult**, so RKSI and RCTP have no usable board for now.
 
-Probes scheduled for 2026-12-06/07 (`2026-12-06-probe-plan-hunt.json`): KSFO, KDFW, VHHH (more runs), WSSS (class A candidate), RKSI, RCTP; 720 requests a day.
+## Hunt probes, 2026-12-06/07
+Plan `2026-12-06-probe-plan-hunt.json`, run with the key on the timezone schedule: 8 runs per airport (4 slots on each of 2 days), 15 min and 30 polls each. Pooled with `scripts/p5_pool.py` over the hunt runs only (earlier VHHH runs are in the table above, not re-pooled here).
+
+| Airport | Runs | Movements | Observed | Range (runs ≥ 5 movements) | Multi-poll inferred | Flight-number callsigns | Ground fixes/poll | Failed polls | Board | Reading |
+|---|---|---|---|---|---|---|---|---|---|---|
+| KDFW | 8 | 190 | 88% | 76–94% | 8% | 98% | 26.9 | 12 of 240 (5%) | DFW feed, keyless | **sample candidate, class S** |
+| KSFO | 8 | 92 | 100% | 100–100% | 0% | 92% | 18.1 | 15 of 240 (6%) | SFO feed, keyless | **sample candidate, class S** |
+| WSSS | 8 | 82 | 0% | 0–0% | 38% | 100% | 0.0 | 5 of 240 (2%) | Changi, page-driven | **sample candidate, class A** (no ground fixes) |
+| VHHH | 8 | 61 | 54% | 43–62% | 15% | 98% | 8.4 | 10 of 240 (4%) | HKIA, keyless | class D, as before; same 54% as the earlier pool |
+| RKSI | 8 | 57 | 28% | 12–38% | 54% | 100% | 3.2 | 12 of 240 (5%) | key needed | class D-like; **no board** |
+| RCTP | 8 | 54 | 52% | 14–86% | 15% | 100% | 2.1 | 7 of 240 (3%) | key needed | class D-like, wide spread; **no board** |
+
+Failed polls are `fetch-failed` lines in each run's `failures.log` (timeouts and protocol errors, not 429s). Six runs went over the 10% modifier (more than 3 of 30). Three of them were in the same slot, 2026-12-07 00:15 UTC (KSFO 9, VHHH 8, RKSI 8 failures), which points to a provider or network outage, not to the airports.
+
+**Findings:**
+- **Class S:** KJFK, KSFO and KDFW are candidates, so the class has 3 of 4. All three have keyless or page-captured boards.
+- **Class A:** WSSS is the first candidate (1 of 4). No ground fixes in any run, 100% flight-number callsigns, and a page-driven board.
+- **Class D:** VHHH is still the only candidate with a board (1 of 4). RKSI and RCTP behave like class D but have no board the owner can get.
+- These are probe figures. A sample still needs at least 3 busy hours on different days checked against its board (proposal r4 §5). None of the new candidates has been checked against its board yet.
 
 ---
 Aircraft position data from [adsb.lol](https://adsb.lol), © adsb.lol contributors, licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Figures, callsigns and times in this note are derived from it and are shared under the same licence.
