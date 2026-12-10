@@ -89,6 +89,7 @@ try {
         }
       };
       let cursor = null;
+      const used = new Set();
       let first = Infinity;
       let reached = false;
       for (let click = 0; click < 40 && !reached; click++) {
@@ -117,6 +118,11 @@ try {
           problems.push(`${url}: empty page at click ${click}`);
           break;
         }
+        if (!g.next_token || used.has(g.next_token)) {
+          problems.push(`${url}: repeated or missing cursor at click ${click}`);
+          break;
+        }
+        used.add(g.next_token);
         cursor = g.next_token;
         for (const f of g.flights) {
           first = Math.min(first, new Date(`${f.scheduled_date}T${f.scheduled_time}:00+08:00`).getTime());

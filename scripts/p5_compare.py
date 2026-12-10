@@ -405,6 +405,7 @@ def merged(board_dir: str, read_one) -> dict:
     rows: dict = {}
     flights: dict = {}
     seen: dict = {}  # key -> [(captured, resolved, cancelled)]
+    shown: dict = {}  # key -> [(captured, actual time shown or None)]
     listings: dict[str, list] = {}
     listed_at: dict[str, datetime] = {}  # last capture listing the kind
     for when, d in caps:
@@ -415,6 +416,7 @@ def merged(board_dir: str, read_one) -> dict:
         for key, row, sched, cancelled in entries:
             resolved = not row["time_type"].endswith("scheduled")
             seen.setdefault(key, []).append((when, resolved, cancelled))
+            shown.setdefault(key, []).append((when, row["time"] if resolved else None))
             if cancelled:
                 continue
             flights.setdefault(key, {}).update(dict.fromkeys(row["flight"].split("/")))
@@ -434,10 +436,10 @@ def merged(board_dir: str, read_one) -> dict:
         if resolved:
             delay[k] = max(delay[k], row["time"] - sched)
             early[k] = max(early[k], sched - row["time"])
-            # still without its time after moving: it posted by the first
-            # capture showing it, so that capture bounds this flight's lag
-            first = next(w for w, r, _ in history if r)
-            if any(not r and row["time"] < w < first for w, r, _ in history):
+            # a capture after it moved that didn't show this time: it posted
+            # by the first capture showing it (corrections included)
+            first = next(w for w, t in shown[key] if t == row["time"])
+            if any(row["time"] < w < first for w, t in shown[key] if t != row["time"]):
                 lag = max(lag, first - row["time"])
         out.append((key, row, sched))
     rows_out = []

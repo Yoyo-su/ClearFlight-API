@@ -484,3 +484,16 @@ def test_changi_revised_cancellation_leaves_missing_evidence(tmp_path):
     )
     (row,) = p5.changi(str(tmp_path), "SIN")["rows"]
     assert row["time_type"] == "dep_scheduled" and p5.could_move_in(row, C0, C0 + HOUR)
+
+
+def test_lag_bound_follows_a_corrected_actual_time(tmp_path):
+    # c1 (16:00) no time; c2 (17:00) shows 15:00; c3 (18:00) corrects to 16:10:
+    # the 16:10 time posted by 18:00 at the latest, and c1/c2 didn't show it.
+    s = C0 + 3 * HOUR  # 15:00
+    caps = [(C0 + 4 * HOUR, None), (C0 + 5 * HOUR, s), (C0 + 6 * HOUR, s + 70 * MIN)]
+    for k, (when, aod) in enumerate(caps):
+        capture(
+            tmp_path, f"c{k}", when, {"data": [sfo_row("UA/1/D/x", sched=s, aod=aod)]}
+        )
+    out = p5.sfo(str(tmp_path), "SFO")
+    assert out["margins"]["lag"] == "1:50:00"
