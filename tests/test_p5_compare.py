@@ -41,6 +41,9 @@ def board(flight, minutes, kind="departure", type_=None, time_type="airborne"):
         ("SQ0012", {12}),
         ("JL123 BA7011", {123, 7011}),
         ("BAW35LF", set()),  # an ATC callsign carries no flight number
+        ("156", set()),  # a bare number isn't a designator
+        ("B6 0156", set()),
+        ("3K123", {123}),
     ],
 )
 def test_board_numbers(flight, numbers):
@@ -106,6 +109,37 @@ def test_rule2_board_without_types_cannot_confirm():
     assert p5.match_r4(d, [board("BA1", 11)]) == ({}, {0})
 
 
+def test_rule2_ambiguity_is_not_hidden_by_an_earlier_rule2_match():
+    # Two A320 rows left by rule 1; the 10:04 detection fits both, so it is
+    # unidentified even though the 10:00 detection fits only the first.
+    d = [det("BAW35LF", 0, type_="A320"), det("BAW77", 4, type_="A320")]
+    d[1]["callsign"] = "BAW77XY"
+    b = [board("BA1", 0, type_="A320"), board("BA2", 8, type_="A320")]
+    assert p5.match_r4(d, b) == ({0: (0, 1)}, {1})
+    # Same result in the other detection order.
+    assert p5.match_r4(d[::-1], b) == ({1: (0, 1)}, {0})
+
+
+def test_rule2_two_detections_claiming_one_row_are_both_unidentified():
+    d = [det("BAW35LF", 10, type_="A320"), det("BAW36LF", 11, type_="A320")]
+    assert p5.match_r4(d, [board("BA1", 11, type_="A320")]) == ({}, {0, 1})
+
+
+def test_rule2_blank_types_count_as_unknown():
+    d = [det("BAW35LF", 10, type_="A320")]
+    assert p5.match_r4(d, [board("BA1", 11, type_="")]) == ({}, {0})
+    assert p5.match_r4(
+        [det("BAW35LF", 10, type_="")], [board("BA1", 11, type_="A320")]
+    ) == ({}, {0})
+
+
+def test_actual_only_board_ignores_scheduled_rows():
+    d = [det("AAL100", 10)]
+    b = [board("AA100", 10, time_type="dep_scheduled")]
+    assert p5.match_r4(d, b)[0] == {0: (0, 0)}
+    assert p5.match_r4(d, b, actual_only=True) == ({}, set())  # unmatched: false
+
+
 def test_rule2_counts_only_flights_rule1_left():
     # Rule 1 takes BA1 first, so BA2 is the only A320 left: a unique match.
     d = [det("BAW35LF", 10, type_="A320"), det("BAW1", 11, type_="A320")]
@@ -113,18 +147,79 @@ def test_rule2_counts_only_flights_rule1_left():
     assert p5.match_r4(d, b) == ({1: (0, 0), 0: (1, 1)}, set())
 
 
+def day_board(kind="departure", time_type="airborne"):
+    """Rows every 30 min from 05:00 to 15:00: covers the hour ±3 h and tolerances."""
+    return [board(f"ZZ{9000 + k}", -300 + 30 * k, kind=kind, time_type=time_type)
+            for k in range(21)]  # fmt: skip
+
+
 def test_coincidence_counts_shifted_matches():
     d = [det("AAL100", 10), det("DAL200", 20)]
-    b = [board("AA100", 10), board("XX100", 10 + 180)]  # XX100 three hours later
-    c = p5.coincidence(d, b, [0, 1])
-    assert c["+3h"] == {"board_in_window": 1, "matches": 1, "rate": 0.5}
-    assert c["-3h"]["rate"] is None  # no board flight there: not measurable
-    assert c["max_rate"] == 0.5
+    b = day_board() + [board("XX100", 10 + 180)]  # XX100 three hours later
+    c = p5.coincidence(d, b, [0, 1], actual_only=False)
+    assert c["+3h"] == {"detections": 2, "matches": 1, "measurable": True, "rate": 0.5}
+    assert c["-3h"]["matches"] == 0 and c["-3h"]["measurable"]
+    assert not p5.coincidence_passes(c)
 
 
-def test_coincidence_without_board_either_side_is_not_measurable():
-    c = p5.coincidence([det("AAL100", 10)], [board("AA100", 10)], [0])
-    assert c["max_rate"] is None
+def test_coincidence_passes_only_when_both_directions_are_measurable():
+    d = [det("AAL100", 10)]
+    full = p5.coincidence(d, day_board(), [0], actual_only=False)
+    assert p5.coincidence_passes(full)
+    later_only = [b for b in day_board() if b["time"] >= at(0)]
+    c = p5.coincidence(d, later_only, [0], actual_only=False)
+    assert c["+3h"]["measurable"] and not c["-3h"]["measurable"]
+    assert not p5.coincidence_passes(c)
+
+
+def test_coincidence_match_outside_the_old_window_still_counts():
+    # dep_scheduled tolerance reaches 75 min: 10:10 + 3 h matches a 12:00 row.
+    d = [det("AAL100", 10)]
+    b = day_board() + [board("XX100", 120, time_type="dep_scheduled")]
+    c = p5.coincidence(d, b, [0], actual_only=False)
+    assert c["+3h"]["matches"] == 1 and not p5.coincidence_passes(c)
+
+
+def test_coincidence_needs_rows_of_the_detected_movement_kind():
+    c = p5.coincidence(
+        [det("AAL100", 10)], day_board(kind="arrival"), [0], actual_only=False
+    )
+    assert not c["+3h"]["measurable"] and not c["-3h"]["measurable"]
+    assert not p5.coincidence_passes(c)
+
+
+def counts(board_, matched, ident, unmatched, unid):
+    return {"board": board_, "matched": matched, "detections": ident,
+            "unmatched": unmatched, "unidentified": unid, "all_detections": ident + unid}  # fmt: skip
+
+
+PASSING_COINC = {
+    k: {"detections": 100, "matches": 1, "measurable": True} for k in ("+3h", "-3h")
+}
+
+
+@pytest.mark.parametrize(
+    "c, failing",
+    [
+        (counts(10, 9, 20, 1, 0), set()),  # exact boundaries pass
+        (counts(209, 188, 20, 1, 0), {"found >= 90%"}),  # 89.95% rounds to 0.900
+        (counts(10, 9, 2001, 101, 0), {"false <= 5%"}),  # 5.05% rounds to 0.050
+        (
+            counts(10, 9, 1890, 90, 111),
+            {"worst_case_false <= 10%"},
+        ),  # 201 of 2001 rounds to 0.100
+    ],
+)
+def test_hour_checks_use_exact_counts(c, failing):
+    checks = p5.hour_checks(c, PASSING_COINC)
+    assert {k for k, ok in checks.items() if not ok} == failing
+
+
+def test_hour_checks_coincidence_boundary():
+    over = {
+        k: {"detections": 99, "matches": 1, "measurable": True} for k in ("+3h", "-3h")
+    }
+    assert not p5.hour_checks(counts(10, 9, 20, 1, 0), over)["coincidence <= 1%"]
 
 
 def run_main(tmp_path, monkeypatch, capsys, dets, flights, polls=()):
@@ -154,17 +249,26 @@ def test_main_figures_and_checks(tmp_path, monkeypatch, capsys):
         movement("a4", "N123AB", 40),  # no plain number, type from the feed
         movement("a5", None, 50),  # no callsign, no type: unidentified
     ]
-    flights = [board("AA100", 10), board("DL200", 20), board("ZZ300", 45, type_="C172"),
-               board("WN1", 10 - 180), board("WN2", 10 + 180)]  # fmt: skip
+    flights = [
+        board("AA100", 10),
+        board("DL200", 20),
+        board("ZZ300", 45, type_="C172"),
+    ] + day_board()
     out = run_main(tmp_path, monkeypatch, capsys, dets, flights,
                    polls=[{"hex": "a4", "t": "C172"}])  # fmt: skip
     c = out["combined"]
-    assert (c["board"], c["matched"]) == (3, 3)
+    assert (c["board"], c["matched"]) == (
+        5,
+        3,
+    )  # 2 ZZ rows of the day board fall in the hour
     assert (c["detections"], c["unmatched"], c["unidentified"]) == (4, 1, 1)
     assert c["false"] == 0.25 and c["worst_case_false"] == 0.4
     assert out["matched_by"] == {"flight_number": 2, "aircraft_type": 1}
-    assert out["coincidence"]["max_rate"] == 0.0
-    assert out["hour_checks"] == {"found >= 90%": True, "false <= 5%": False,
+    assert {k: v["matches"] for k, v in out["coincidence"].items()} == {
+        "+3h": 0,
+        "-3h": 0,
+    }
+    assert out["hour_checks"] == {"found >= 90%": False, "false <= 5%": False,
                                   "worst_case_false <= 10%": False, "coincidence <= 1%": True}  # fmt: skip
 
 
@@ -181,3 +285,15 @@ def test_main_without_r4_keeps_the_old_rule(tmp_path, monkeypatch, capsys):
     assert p5.main() == 0
     out = json.loads(capsys.readouterr().out)
     assert out["combined"]["matched"] == 0 and "coincidence" not in out
+    assert set(out["combined"]) == {"board", "matched", "found", "detections", "unmatched",
+                                    "false", "unidentified"}  # fmt: skip
+
+
+@pytest.mark.parametrize("flag", ["--rules=R4", "--rules", "--r4"])
+def test_main_rejects_unknown_flags(monkeypatch, flag):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["p5_compare.py", flag, "fake", "a", "b", "c", "XXX", H.isoformat()],
+    )
+    assert p5.main() == 64
