@@ -400,22 +400,31 @@ def in_tolerance(d: dict, b: dict, shift: timedelta = timedelta(0)) -> bool:
     return d["kind"] == b["kind"] and lo <= d["time"] + shift - b["time"] <= hi
 
 
-def candidates(board: list[dict], actual_only: bool) -> list[int]:
-    """Board rows that may match. On a board with actual times, a row with only
-    a scheduled time is no evidence for a detection, so it can't match one (and
-    it isn't in the found denominator either)."""
-    return [
-        j
-        for j, b in enumerate(board)
-        if not (actual_only and b["time_type"].endswith("scheduled"))
-    ]
+# The widest tolerances: a detection this far from a board row can still match it.
+ENV_LO = min(lo for lo, _ in TOL.values())
+ENV_HI = max(hi for _, hi in TOL.values())
+
+
+def norm_type(t: str | None) -> str | None:
+    return (t or "").strip().upper() or None
+
+
+def excluded(b: dict, actual_kinds: set[str]) -> bool:
+    """For a movement kind the board gives actual times for, a row with only a
+    scheduled time is no evidence for a detection: it can't match one and isn't
+    in the found denominator."""
+    return b["kind"] in actual_kinds and b["time_type"].endswith("scheduled")
+
+
+def candidates(board: list[dict], actual_kinds: set[str]) -> list[int]:
+    return [j for j, b in enumerate(board) if not excluded(b, actual_kinds)]
 
 
 def match_r4(
     det: list[dict],
     board: list[dict],
     shift: timedelta = timedelta(0),
-    actual_only: bool = False,
+    actual_kinds: set[str] = frozenset(),
 ) -> tuple[dict[int, tuple[int, int]], set[int]]:
     """Returns ({detection: (board row, rule)}, unidentified detections).
 
@@ -429,7 +438,7 @@ def match_r4(
     detection unidentified, never matched. No fitting row: unmatched (counts as
     false). Several: unidentified. No detection type: unidentified. If two
     detections each fit only the same row, neither is confirmed: unidentified."""
-    rows = candidates(board, actual_only)
+    rows = candidates(board, actual_kinds)
     numbers = {j: board_numbers(board[j]) for j in rows}
     pairs = sorted(
         (abs(d["time"] + shift - board[j]["time"]), i, j)
@@ -450,7 +459,7 @@ def match_r4(
     for i, d in enumerate(det):
         if plain_number(d["callsign"]) is not None:
             continue
-        dtype = d["type"] or None
+        dtype = norm_type(d["type"])
         if dtype is None:
             unid.add(i)
             continue
@@ -458,9 +467,9 @@ def match_r4(
             j
             for j in left
             if in_tolerance(d, board[j], shift)
-            and (board[j]["type"] or None) in (None, dtype)
+            and norm_type(board[j]["type"]) in (None, dtype)
         ]
-        if len(fits) == 1 and (board[fits[0]]["type"] or None) == dtype:
+        if len(fits) == 1 and norm_type(board[fits[0]]["type"]) == dtype:
             claims.setdefault(fits[0], []).append(i)
         elif fits:
             unid.add(i)
@@ -473,29 +482,35 @@ def match_r4(
 
 
 def coincidence(
-    det: list[dict], board: list[dict], hour: list[int], actual_only: bool
+    det: list[dict],
+    board: list[dict],
+    hour: list[int],
+    actual_kinds: set[str],
+    coverage: dict[str, tuple[datetime, datetime]],
 ) -> dict:
     """Both rules again with the hour's detections shifted 3 h each way: every
     match there is coincidental. A direction is measurable only if, for each
-    movement kind among the detections, the candidate rows of that kind span
-    the whole range a shifted detection could match (shifted times widened by
-    the kind's tolerances). The check needs both directions measurable."""
+    movement kind among the detections, the board reader declared its capture
+    complete over the whole range a shifted detection could match (shifted
+    times widened by the tolerances), and no row of that kind in that range is
+    excluded for lacking an actual time. The check needs both directions."""
     sub = [det[i] for i in hour]
-    rows = candidates(board, actual_only)
     out = {}
     for name, shift in (("+3h", COINCIDENCE_SHIFT), ("-3h", -COINCIDENCE_SHIFT)):
-        matched, _ = match_r4(sub, board, shift, actual_only)
+        matched, _ = match_r4(sub, board, shift, actual_kinds)
         measurable = bool(sub)
         for kind in {d["kind"] for d in sub}:
             times = [d["time"] + shift for d in sub if d["kind"] == kind]
-            kr = [board[j] for j in rows if board[j]["kind"] == kind]
-            if not kr:
+            lo, hi = min(times) - ENV_HI, max(times) - ENV_LO
+            span = coverage.get(kind)
+            if span is None or not (span[0] <= lo and hi <= span[1]):
                 measurable = False
-                continue
-            lo = min(TOL[b["time_type"]][0] for b in kr)
-            hi = max(TOL[b["time_type"]][1] for b in kr)
-            first, last = min(b["time"] for b in kr), max(b["time"] for b in kr)
-            if not (first <= min(times) - hi and max(times) - lo <= last):
+            elif any(
+                b["kind"] == kind
+                and lo <= b["time"] <= hi
+                and excluded(b, actual_kinds)
+                for b in board
+            ):
                 measurable = False
         out[name] = {
             "detections": len(sub),
@@ -513,9 +528,11 @@ def coincidence_passes(c: dict) -> bool:
     )
 
 
-def hour_checks(c: dict, coinc: dict) -> dict:
-    """§5 thresholds on exact counts; rounded rates are for display only."""
+def hour_checks(c: dict, coinc: dict, actual_for_every_kind: bool) -> dict:
+    """§5 thresholds on exact counts; rounded rates are for display only. An
+    hour also needs actual board times for every movement kind it lists."""
     return {
+        "actual times for every movement kind": actual_for_every_kind,
         "found >= 90%": c["board"] > 0 and c["matched"] * 10 >= c["board"] * 9,
         "false <= 5%": c["detections"] > 0 and c["unmatched"] * 20 <= c["detections"],
         "worst_case_false <= 10%": c["all_detections"] > 0
@@ -528,7 +545,7 @@ def main() -> int:
     args = sys.argv[1:]
     rules = "r4" if "--rules=r4" in args else "2026-11-15"
     args = [a for a in args if a != "--rules=r4"]
-    if any(a.startswith("--") for a in args) or len(args) != 6:
+    if any(a.startswith("--") for a in args) or len(args) != 6 or args[0] not in BOARDS:
         print(__doc__, file=sys.stderr)
         return 64
     kind, det_path, rec_dir, board_dir, iata, hour = args[:6]
@@ -539,17 +556,24 @@ def main() -> int:
         for a in json.load(open(f)).get("ac", []):
             if a.get("t"):
                 types[a["hex"]] = a["t"]
-    board = BOARDS[kind](board_dir, iata)
-    board_has_types = any(b["type"] for b in board)
-    has_actual = any(
-        not b["time_type"].endswith("scheduled")
-        for b in board
-        if start <= b["time"] < end
-    )
+    loaded = BOARDS[kind](board_dir, iata)
+    # A reader may declare the span per movement kind its capture is complete
+    # for: {"rows": [...], "coverage": {"departure": (from, to), ...}}.
+    board = loaded["rows"] if isinstance(loaded, dict) else loaded
+    coverage = loaded.get("coverage", {}) if isinstance(loaded, dict) else {}
+    board_has_types = any(norm_type(b["type"]) for b in board)
+    hour_actual = [
+        b for b in board if start <= b["time"] < end and not b["time_type"].endswith("scheduled")
+    ]  # fmt: skip
+    has_actual = bool(hour_actual)
+    actual_kinds = {b["kind"] for b in hour_actual}
+    hour_kinds = {b["kind"] for b in board if start <= b["time"] < end}
+    # r4 takes every detection that could match a row in the hour.
+    env = (ENV_LO, ENV_HI) if rules == "r4" else (-SLACK, SLACK)
     det = []
     for m in json.load(open(det_path)):
         t = utc(m["time_from"]) + (utc(m["time_to"]) - utc(m["time_from"])) / 2
-        if start - SLACK <= t < end + SLACK:
+        if start + env[0] <= t < end + env[1]:
             cs = (m.get("callsign") or "").strip().upper() or None
             det.append(
                 {
@@ -562,7 +586,7 @@ def main() -> int:
                 }
             )
     if rules == "r4":
-        matched, unid_r4 = match_r4(det, board, actual_only=has_actual)
+        matched, unid_r4 = match_r4(det, board, actual_kinds=actual_kinds)
     else:
         matched, unid_r4 = match(det, board), set()
     used = {j for j, _ in matched.values()}
@@ -573,6 +597,8 @@ def main() -> int:
     def counted(
         b,
     ):  # scheduled-only flights leave the denominator when the board has actual times
+        if rules == "r4":  # per movement kind
+            return in_hour(b["time"]) and not excluded(b, actual_kinds)
         return in_hour(b["time"]) and not (
             has_actual and b["time_type"].endswith("scheduled")
         )
@@ -608,7 +634,9 @@ def main() -> int:
         }  # fmt: skip
         if rules == "r4":  # §5: (unmatched + unidentified) ÷ all detections
             out["all_detections"] = len(dh)
-            out["worst_case_false"] = round((false + len(unid)) / len(dh), 3) if dh else None
+            out["worst_case_false"] = (
+                round((false + len(unid)) / len(dh), 3) if dh else None
+            )
         return out
 
     # §9 (P5-b): a board where under 80% of the hour's movements carry a usable
@@ -617,7 +645,7 @@ def main() -> int:
 
     def has_identity(b):
         if rules == "r4":  # a flight number (rule 1) or an aircraft type (rule 2)
-            return bool(board_numbers(b) or b.get("type"))
+            return bool(board_numbers(b) or norm_type(b.get("type")))
         return bool(b.get("id") or b.get("ids") or (b.get("type") and b.get("airline")))
 
     with_identity = [b for b in hour_board if has_identity(b)]
@@ -632,9 +660,12 @@ def main() -> int:
     hour_det = [i for i, d in enumerate(det) if in_hour(d["time"])]
     extra = {}
     if rules == "r4":
-        coinc = coincidence(det, board, hour_det, has_actual)
-        checks = hour_checks(combined, coinc)
-        extra = {"coincidence": coinc, "hour_checks": checks}
+        coinc = coincidence(det, board, hour_det, actual_kinds, coverage)
+        checks = hour_checks(
+            combined, coinc, bool(hour_kinds) and hour_kinds <= actual_kinds
+        )
+        extra = {"coincidence": coinc, "hour_checks": checks,
+                 "actual_times_by_kind": {k: k in actual_kinds for k in sorted(hour_kinds)}}  # fmt: skip
     result = {
         "rule": (
             "proposal r4 §5: plain number any prefix, then unique aircraft type"

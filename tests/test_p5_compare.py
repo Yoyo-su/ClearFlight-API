@@ -131,13 +131,17 @@ def test_rule2_blank_types_count_as_unknown():
     assert p5.match_r4(
         [det("BAW35LF", 10, type_="")], [board("BA1", 11, type_="A320")]
     ) == ({}, {0})
+    assert p5.match_r4(d, [board("BA1", 11, type_=" ")]) == ({}, {0})
+    assert p5.match_r4(d, [board("BA1", 11, type_=" a320 ")]) == ({0: (0, 1)}, set())
 
 
 def test_actual_only_board_ignores_scheduled_rows():
     d = [det("AAL100", 10)]
     b = [board("AA100", 10, time_type="dep_scheduled")]
     assert p5.match_r4(d, b)[0] == {0: (0, 0)}
-    assert p5.match_r4(d, b, actual_only=True) == ({}, set())  # unmatched: false
+    assert p5.match_r4(d, b, actual_kinds={"departure"}) == ({}, set())  # false
+    # Only the kind with actual times loses its scheduled rows.
+    assert p5.match_r4(d, b, actual_kinds={"arrival"})[0] == {0: (0, 0)}
 
 
 def test_rule2_counts_only_flights_rule1_left():
@@ -153,10 +157,17 @@ def day_board(kind="departure", time_type="airborne"):
             for k in range(21)]  # fmt: skip
 
 
+FULL = {"departure": (at(-300), at(300)), "arrival": (at(-300), at(300))}
+
+
+def coinc(d, b, coverage=FULL, actual_kinds=frozenset()):
+    return p5.coincidence(d, b, list(range(len(d))), set(actual_kinds), coverage)
+
+
 def test_coincidence_counts_shifted_matches():
     d = [det("AAL100", 10), det("DAL200", 20)]
     b = day_board() + [board("XX100", 10 + 180)]  # XX100 three hours later
-    c = p5.coincidence(d, b, [0, 1], actual_only=False)
+    c = coinc(d, b)
     assert c["+3h"] == {"detections": 2, "matches": 1, "measurable": True, "rate": 0.5}
     assert c["-3h"]["matches"] == 0 and c["-3h"]["measurable"]
     assert not p5.coincidence_passes(c)
@@ -164,10 +175,9 @@ def test_coincidence_counts_shifted_matches():
 
 def test_coincidence_passes_only_when_both_directions_are_measurable():
     d = [det("AAL100", 10)]
-    full = p5.coincidence(d, day_board(), [0], actual_only=False)
-    assert p5.coincidence_passes(full)
-    later_only = [b for b in day_board() if b["time"] >= at(0)]
-    c = p5.coincidence(d, later_only, [0], actual_only=False)
+    assert p5.coincidence_passes(coinc(d, day_board()))
+    later_only = {k: (at(0), at(300)) for k in FULL}  # capture complete from 10:00
+    c = coinc(d, day_board(), later_only)
     assert c["+3h"]["measurable"] and not c["-3h"]["measurable"]
     assert not p5.coincidence_passes(c)
 
@@ -176,13 +186,29 @@ def test_coincidence_match_outside_the_old_window_still_counts():
     # dep_scheduled tolerance reaches 75 min: 10:10 + 3 h matches a 12:00 row.
     d = [det("AAL100", 10)]
     b = day_board() + [board("XX100", 120, time_type="dep_scheduled")]
-    c = p5.coincidence(d, b, [0], actual_only=False)
+    c = coinc(d, b)
     assert c["+3h"]["matches"] == 1 and not p5.coincidence_passes(c)
 
 
+def test_coincidence_without_declared_coverage_is_not_measurable():
+    # Rows at both ends don't prove the capture between them is complete.
+    c = coinc([det("AAL100", 10)], day_board(), coverage={})
+    assert not c["+3h"]["measurable"] and not p5.coincidence_passes(c)
+
+
+def test_coincidence_with_excluded_rows_in_the_window_is_not_measurable():
+    # A scheduled-only row at 13:10 on a kind with actual times: the shifted
+    # detection can't be compared with it, so +3h isn't measurable (not a pass).
+    d = [det("AAL100", 10)]
+    b = day_board() + [board("XX100", 190, time_type="dep_scheduled")]
+    c = coinc(d, b, actual_kinds={"departure"})
+    assert c["+3h"] == {"detections": 1, "matches": 0, "measurable": False, "rate": 0.0}
+    assert c["-3h"]["measurable"] and not p5.coincidence_passes(c)
+
+
 def test_coincidence_needs_rows_of_the_detected_movement_kind():
-    c = p5.coincidence(
-        [det("AAL100", 10)], day_board(kind="arrival"), [0], actual_only=False
+    c = coinc(
+        [det("AAL100", 10)], day_board(kind="arrival"), {"arrival": FULL["arrival"]}
     )
     assert not c["+3h"]["measurable"] and not c["-3h"]["measurable"]
     assert not p5.coincidence_passes(c)
@@ -211,24 +237,30 @@ PASSING_COINC = {
     ],
 )
 def test_hour_checks_use_exact_counts(c, failing):
-    checks = p5.hour_checks(c, PASSING_COINC)
+    checks = p5.hour_checks(c, PASSING_COINC, True)
     assert {k for k, ok in checks.items() if not ok} == failing
+
+
+def test_hour_checks_need_actual_times_for_every_kind():
+    checks = p5.hour_checks(counts(10, 9, 20, 1, 0), PASSING_COINC, False)
+    assert not checks["actual times for every movement kind"]
 
 
 def test_hour_checks_coincidence_boundary():
     over = {
         k: {"detections": 99, "matches": 1, "measurable": True} for k in ("+3h", "-3h")
     }
-    assert not p5.hour_checks(counts(10, 9, 20, 1, 0), over)["coincidence <= 1%"]
+    assert not p5.hour_checks(counts(10, 9, 20, 1, 0), over, True)["coincidence <= 1%"]
 
 
-def run_main(tmp_path, monkeypatch, capsys, dets, flights, polls=()):
+def run_main(tmp_path, monkeypatch, capsys, dets, flights, polls=(), coverage=FULL):
     det_path = tmp_path / "det.json"
     det_path.write_text(json.dumps(dets))
     rec = tmp_path / "rec"
     rec.mkdir()
     (rec / "p.json").write_text(json.dumps({"ac": list(polls)}))
-    monkeypatch.setitem(p5.BOARDS, "fake", lambda _dir, _iata: flights)
+    loaded = {"rows": flights, "coverage": coverage}
+    monkeypatch.setitem(p5.BOARDS, "fake", lambda _dir, _iata: loaded)
     monkeypatch.setattr(sys, "argv", ["p5_compare.py", "--rules=r4", "fake", str(det_path),
                                       str(rec), str(tmp_path), "XXX", H.isoformat()])  # fmt: skip
     assert p5.main() == 0
@@ -268,8 +300,33 @@ def test_main_figures_and_checks(tmp_path, monkeypatch, capsys):
         "+3h": 0,
         "-3h": 0,
     }
-    assert out["hour_checks"] == {"found >= 90%": False, "false <= 5%": False,
+    assert out["hour_checks"] == {"actual times for every movement kind": True,
+                                  "found >= 90%": False, "false <= 5%": False,
                                   "worst_case_false <= 10%": False, "coincidence <= 1%": True}  # fmt: skip
+    assert out["actual_times_by_kind"] == {"departure": True}
+
+
+def test_main_one_kind_with_actuals_keeps_the_other_kinds_rows(
+    tmp_path, monkeypatch, capsys
+):
+    dets = [movement("a1", "AAL100", 10)]
+    flights = [board("AA100", 10), board("BA1", 20, kind="arrival", time_type="arr_scheduled"),
+               board("BA2", 30, kind="arrival", time_type="arr_scheduled")]  # fmt: skip
+    out = run_main(tmp_path, monkeypatch, capsys, dets, flights)
+    assert (out["combined"]["board"], out["combined"]["matched"]) == (3, 1)
+    assert out["actual_times_by_kind"] == {"arrival": False, "departure": True}
+    assert not out["hour_checks"]["actual times for every movement kind"]
+
+
+def test_main_takes_detections_across_the_widest_tolerance(
+    tmp_path, monkeypatch, capsys
+):
+    # A scheduled 10:50 departure (no actual times on this board) detected at
+    # 11:50: +60 min is inside the 75 min tolerance, outside the old 45 min cutoff.
+    dets = [movement("a1", "AAL100", 110)]
+    flights = [board("AA100", 50, time_type="dep_scheduled")]
+    out = run_main(tmp_path, monkeypatch, capsys, dets, flights)
+    assert out["combined"]["matched"] == 1
 
 
 def test_main_without_r4_keeps_the_old_rule(tmp_path, monkeypatch, capsys):
@@ -289,11 +346,15 @@ def test_main_without_r4_keeps_the_old_rule(tmp_path, monkeypatch, capsys):
                                     "false", "unidentified"}  # fmt: skip
 
 
-@pytest.mark.parametrize("flag", ["--rules=R4", "--rules", "--r4"])
-def test_main_rejects_unknown_flags(monkeypatch, flag):
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["p5_compare.py", flag, "fake", "a", "b", "c", "XXX", H.isoformat()],
-    )
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--rules=R4", "jfk", "a", "b", "c", "XXX", H.isoformat()],
+        ["--rules", "jfk", "a", "b", "c", "XXX", H.isoformat()],
+        ["--r4", "jfk", "a", "b", "c", "XXX", H.isoformat()],
+        ["--rules=r4", "bogus", "a", "b", "c", "XXX", H.isoformat()],
+    ],
+)
+def test_main_rejects_bad_arguments(monkeypatch, argv):
+    monkeypatch.setattr(sys, "argv", ["p5_compare.py", *argv])
     assert p5.main() == 64
