@@ -425,8 +425,11 @@ def match_r4(
     board: list[dict],
     shift: timedelta = timedelta(0),
     actual_kinds: set[str] = frozenset(),
+    typeless_fit: set[int] | None = None,
 ) -> tuple[dict[int, tuple[int, int]], set[int]]:
     """Returns ({detection: (board row, rule)}, unidentified detections).
+    If typeless_fit is given, it collects the unidentified detections that a
+    row with no aircraft type fits: with that type known, they might match.
 
     Rule 1: a plain flight-number callsign matches a board row listed under the
     same number, same movement, time within tolerance, whatever the airline
@@ -473,6 +476,10 @@ def match_r4(
             claims.setdefault(fits[0], []).append(i)
         elif fits:
             unid.add(i)
+            if typeless_fit is not None and any(
+                norm_type(board[j]["type"]) is None for j in fits
+            ):
+                typeless_fit.add(i)
     for j, claimants in claims.items():
         if len(claimants) == 1:
             out[claimants[0]] = (j, 1)
@@ -489,15 +496,23 @@ def coincidence(
     coverage: dict[str, tuple[datetime, datetime]],
 ) -> dict:
     """Both rules again with the hour's detections shifted 3 h each way: every
-    match there is coincidental. A direction is measurable only if, for each
+    match there is coincidental. Upper bound (owner, 2026-12-10): a shifted
+    detection that a row with no aircraft type fits counts as coincidental too,
+    since with the type known it might match; a board with no aircraft types
+    at all is exempt (rule 2 can't match on it in the recorded hour either).
+    A direction is measurable only if, for each
     movement kind among the detections, the board reader declared its capture
     complete over the whole range a shifted detection could match (shifted
     times widened by the tolerances), and no row of that kind in that range is
     excluded for lacking an actual time. The check needs both directions."""
     sub = [det[i] for i in hour]
+    typed_board = any(norm_type(b["type"]) for b in board)
     out = {}
     for name, shift in (("+3h", COINCIDENCE_SHIFT), ("-3h", -COINCIDENCE_SHIFT)):
-        matched, _ = match_r4(sub, board, shift, actual_kinds)
+        possible: set[int] = set()
+        matched, _ = match_r4(sub, board, shift, actual_kinds, possible)
+        if not typed_board:
+            possible = set()
         measurable = bool(sub)
         for kind in {d["kind"] for d in sub}:
             times = [d["time"] + shift for d in sub if d["kind"] == kind]
@@ -515,16 +530,22 @@ def coincidence(
         out[name] = {
             "detections": len(sub),
             "matches": len(matched),
+            "possible": len(possible),  # typeless rows: might have matched
             "measurable": measurable,
-            "rate": round(len(matched) / len(sub), 3) if sub else None,
+            "rate": (
+                round((len(matched) + len(possible)) / len(sub), 3) if sub else None
+            ),
         }
     return out
 
 
 def coincidence_passes(c: dict) -> bool:
-    """At most 1% coincidental matches in each direction, both measurable."""
+    """At most 1% coincidental (matched or possible) in each direction, both
+    measurable."""
     return all(
-        v["measurable"] and v["matches"] * 100 <= v["detections"] for v in c.values()
+        v["measurable"]
+        and (v["matches"] + v.get("possible", 0)) * 100 <= v["detections"]
+        for v in c.values()
     )
 
 

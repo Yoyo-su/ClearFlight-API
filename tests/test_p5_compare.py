@@ -151,9 +151,9 @@ def test_rule2_counts_only_flights_rule1_left():
     assert p5.match_r4(d, b) == ({1: (0, 0), 0: (1, 1)}, set())
 
 
-def day_board(kind="departure", time_type="airborne"):
+def day_board(kind="departure", time_type="airborne", type_=None):
     """Rows every 30 min from 05:00 to 15:00: covers the hour ±3 h and tolerances."""
-    return [board(f"ZZ{9000 + k}", -300 + 30 * k, kind=kind, time_type=time_type)
+    return [board(f"ZZ{9000 + k}", -300 + 30 * k, kind=kind, time_type=time_type, type_=type_)
             for k in range(21)]  # fmt: skip
 
 
@@ -168,7 +168,8 @@ def test_coincidence_counts_shifted_matches():
     d = [det("AAL100", 10), det("DAL200", 20)]
     b = day_board() + [board("XX100", 10 + 180)]  # XX100 three hours later
     c = coinc(d, b)
-    assert c["+3h"] == {"detections": 2, "matches": 1, "measurable": True, "rate": 0.5}
+    assert c["+3h"] == {"detections": 2, "matches": 1, "possible": 0, "measurable": True,
+                        "rate": 0.5}  # fmt: skip
     assert c["-3h"]["matches"] == 0 and c["-3h"]["measurable"]
     assert not p5.coincidence_passes(c)
 
@@ -202,8 +203,42 @@ def test_coincidence_with_excluded_rows_in_the_window_is_not_measurable():
     d = [det("AAL100", 10)]
     b = day_board() + [board("XX100", 190, time_type="dep_scheduled")]
     c = coinc(d, b, actual_kinds={"departure"})
-    assert c["+3h"] == {"detections": 1, "matches": 0, "measurable": False, "rate": 0.0}
+    assert c["+3h"] == {"detections": 1, "matches": 0, "possible": 0, "measurable": False,
+                        "rate": 0.0}  # fmt: skip
     assert c["-3h"]["measurable"] and not p5.coincidence_passes(c)
+
+
+def test_coincidence_counts_typeless_fits_as_possible_on_a_typed_board():
+    # Round 3: the shifted A320 is fitted only by a row with no type. With the
+    # type known it might match, so it counts against the 1% (owner: upper bound).
+    d = [det("BAW35LF", 10, type_="A320")]
+    b = day_board(type_="B77W") + [board("XX1", 190, type_=None)]
+    c = coinc(d, b)
+    assert (c["+3h"]["matches"], c["+3h"]["possible"], c["+3h"]["rate"]) == (0, 1, 1.0)
+    assert not p5.coincidence_passes(c)
+    # With the type filled in it is a real coincidental match: same verdict.
+    b[-1]["type"] = "A320"
+    c = coinc(d, b)
+    assert (c["+3h"]["matches"], c["+3h"]["possible"]) == (1, 0)
+    assert not p5.coincidence_passes(c)
+
+
+def test_coincidence_board_without_types_is_exempt_from_possible():
+    # No row has a type: rule 2 can't match on this board in the hour either.
+    d = [det("BAW35LF", 0, type_="A320")]  # +3h lands on the 13:00 row
+    c = coinc(d, day_board())
+    assert c["+3h"]["possible"] == 0 and p5.coincidence_passes(c)
+
+
+def test_coincidence_ambiguity_among_typed_rows_is_not_possible():
+    d = [det("BAW35LF", 10, type_="A320")]
+    b = day_board(type_="B77W") + [
+        board("XX1", 188, type_="A320"),
+        board("XX2", 192, type_="A320"),
+    ]
+    c = coinc(d, b)
+    assert (c["+3h"]["matches"], c["+3h"]["possible"]) == (0, 0)
+    assert p5.coincidence_passes(c)
 
 
 def test_coincidence_needs_rows_of_the_detected_movement_kind():
