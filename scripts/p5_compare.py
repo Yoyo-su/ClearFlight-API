@@ -636,7 +636,7 @@ def changi(board_dir: str, iata: str) -> dict:
 # then the wider "type not stated" tolerances.
 SFO_AOD = {"departure": "dep_unknown", "arrival": "arr_unknown"}
 DFW_ACTUAL = {"departure": "dep_unknown", "arrival": "arr_unknown"}
-CHANGI_ARR_ACTUAL = "arr_unknown"
+CHANGI_ARR_ACTUAL = "landed"  # dry run 2026-12-10 12:00 UTC: 8 arrivals, detection - board 0.2..1.1 min
 
 R4_ONLY = {"sfo", "dfw", "changi"}
 BOARDS = {"heathrow": heathrow, "jfk": jfk, "kansai": kansai, "sfo": sfo, "dfw": dfw, "changi": changi}
