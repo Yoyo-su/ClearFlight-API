@@ -94,5 +94,19 @@ Failed polls are `fetch-failed` lines in each run's `failures.log` (timeouts and
 - **Class D:** VHHH is still the only candidate with a board (1 of 4). RKSI and RCTP behave like class D but have no board the owner can get.
 - These are probe figures. A sample still needs at least 3 busy hours, on at least 2 different local days (owner, 2026-12-10), checked against its board (proposal r4 §5). None of the new candidates has been checked against its board yet.
 
+## Board validation schedule, 2026-12-10 to 12-14
+A detached scheduler records each sample hour (from 30 min before to 45 min after) and captures the boards around it. Each airport's time type and tolerances are fixed from a 30-minute dry run before any validation hour is compared. The adsb.lol budget is 900 requests per UTC day.
+
+- **Host outages:** the host suspended from 12-10 16:15 to 12-11 03:38 UTC, and the WSL VM shut down from 12-11 17:29 to 12-12 00:26 UTC. Timed jobs are lost while the host is down. The second outage cost the SFO and DFW dry runs and their first-day hours.
+- **Rescheduled (owner, 2026-12-12: finish on 12-14 instead of 12-12):**
+
+| Airport | Dry run (UTC) | Validation hours (UTC) | Local days |
+|---|---|---|---|
+| WSSS | done 12-10 12:00 | 12-12 01 (recorded), 12-13 01–02 | 12-12, 12-13 |
+| KDFW | 12-12 18:00 | 12-12 21, 12-14 01–02 | 12-12, 12-13 (19–20 CST, the busiest hours) |
+| KSFO | 12-12 20:00 | 12-13 00, 12-13 23 to 12-14 00 | 12-12, 12-13 |
+
+The planned load is about 720, 780 and 600 requests on 12-12, 12-13 and 12-14. The last recording ends 12-14 03:45 UTC, and the last board capture is at 12-14 10:15 UTC. DFW captures stop at 23:50 local, because that board lists only the current local day.
+
 ---
 Aircraft position data from [adsb.lol](https://adsb.lol), © adsb.lol contributors, licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Figures, callsigns and times in this note are derived from it and are shared under the same licence.
