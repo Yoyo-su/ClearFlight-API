@@ -108,5 +108,16 @@ A detached scheduler records each sample hour (from 30 min before to 45 min afte
 
 The planned load is about 720, 780 and 600 requests on 12-12, 12-13 and 12-14. The last recording ends 12-14 03:45 UTC, and the last board capture is at 12-14 10:15 UTC. DFW captures stop at 23:50 local, because that board lists only the current local day.
 
+- **Lost again (12-12 to 12-17):** the host suspended 12-12 08:15–09:15, 14:50–20:01 and 20:40 to 12-17 02:30 UTC. Only WSSS 12-12 01Z was recorded, and its board capture was lost. The SFO dry run has one board capture. KDFW 12-12 21Z froze after 10 minutes and resumed on 12-17, polling into the 12-12 folder. Those polls were moved to `stale-20261217-not-this-hour/`. Recordings now stop when the host suspends (`p5_probe.py` exit 4).
+- **Rescheduled (owner, 2026-12-17: keep the host awake; finish about 12-20):**
+
+| Airport | Dry run (UTC) | Validation hours (UTC) | Local days |
+|---|---|---|---|
+| WSSS | done 12-10 12:00 | 12-18 01–02, 12-20 01 | 12-18, 12-20 |
+| KDFW | 12-17 20:00 | 12-19 01–02, 12-20 01 | 12-18, 12-19 (19–20 CST) |
+| KSFO | 12-17 23:00 | 12-18 23 to 12-19 00, 12-19 23 | 12-18, 12-19 |
+
+The planned load is about 120, 570, 780 and 630 requests on 12-17 to 12-20. The last recording ends 12-20 03:45 UTC, and the last board capture is at 12-20 09:15 UTC.
+
 ---
 Aircraft position data from [adsb.lol](https://adsb.lol), © adsb.lol contributors, licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Figures, callsigns and times in this note are derived from it and are shared under the same licence.
