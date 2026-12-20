@@ -119,5 +119,16 @@ The planned load is about 720, 780 and 600 requests on 12-12, 12-13 and 12-14. T
 
 The planned load is about 120, 570, 780 and 630 requests on 12-17 to 12-20. The last recording ends 12-20 03:45 UTC, and the last board capture is at 12-20 09:15 UTC.
 
+### Changes since 2026-12-17
+- **Lost:** a Windows update restart (12-17 19:42 to 23:39 UTC) and WSL running out of memory during uncapped vitest runs (12-18 14:43, 12-19 16:10) cost the KSFO and KDFW dry runs, the first KSFO hours and many board captures. `host-run` now caps vitest at 4 workers.
+- **WSSS is complete and not validated:** [result](2026-12-20-wsss-p5.md).
+- **KDFW 01–02 UTC can't be measured:** the +3 h check needs the board until about 06:00 UTC, but it lists only the local day. The 12-19 and 12-20 recordings don't count.
+- **Chance-match rule:** flights that never show an actual time are now bounded instead of failing the hour (D-016).
+
+| Airport | Dry run (UTC) | Validation hours (UTC) | Local days |
+|---|---|---|---|
+| KDFW | 12-20 20:00 | 12-21 22–23, 12-22 23 | 12-21, 12-22 |
+| KSFO | 12-20 21:00 | 12-20 23 to 12-21 00, 12-21 23 | 12-20, 12-21 |
+
 ---
 Aircraft position data from [adsb.lol](https://adsb.lol), © adsb.lol contributors, licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Figures, callsigns and times in this note are derived from it and are shared under the same licence.
