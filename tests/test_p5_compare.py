@@ -2,7 +2,9 @@
 false and the coincidence check, on synthetic boards and detections."""
 
 import importlib.util
+import itertools
 import json
+import random
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -197,30 +199,156 @@ def test_coincidence_without_declared_coverage_is_not_measurable():
     assert not c["+3h"]["measurable"] and not p5.coincidence_passes(c)
 
 
-def test_coincidence_with_excluded_rows_in_the_window_is_not_measurable():
-    # A scheduled-only row at 13:10 on a kind with actual times: the shifted
-    # detection can't be compared with it, so +3h isn't measurable (not a pass).
+def unresolved(flight, minutes, possible_from, kind="departure", type_=None):
+    """Listed, never seen moving: it may have gone any time from possible_from."""
+    return {
+        **board(
+            flight, minutes, kind=kind, type_=type_, time_type=f"{kind[:3]}_scheduled"
+        ),
+        "possible_from": at(possible_from),
+    }
+
+
+ACTUAL = {"departure", "arrival"}
+
+
+def verdict(c, way="+3h"):
+    return (c[way]["matches"], c[way]["possible"], c[way]["measurable"])
+
+
+def test_coincidence_unresolved_row_with_the_same_number_is_possible():
+    # A scheduled-only row at 13:10 on a kind with actual times: it might have
+    # moved then, so the shifted AAL100 might match it. Counts, so it fails.
     d = [det("AAL100", 10)]
     b = day_board() + [board("XX100", 190, time_type="dep_scheduled")]
     c = coinc(d, b, actual_kinds={"departure"})
-    assert c["+3h"] == {"detections": 1, "matches": 0, "possible": 0, "measurable": False,
-                        "rate": 0.0}  # fmt: skip
-    assert c["-3h"]["measurable"] and not p5.coincidence_passes(c)
+    assert c["+3h"] == {"detections": 1, "matches": 0, "possible": 1, "measurable": True,
+                        "rate": 1.0}  # fmt: skip
+    assert not p5.coincidence_passes(c)
 
 
-def test_coincidence_unresolved_row_blocks_every_later_window():
-    # Listed but never seen moving: it may have gone at any time from
-    # possible_from on, so a window far after its schedule isn't measurable.
+def test_coincidence_unrelated_unresolved_row_does_not_count():
+    # Owner 2026-12-20: a delayed flight no detection could match changes nothing.
     d = [det("AAL100", 10)]
-    late = {
-        **board("XX900", -200, time_type="dep_scheduled"),
-        "possible_from": at(-260),
+    c = coinc(d, day_board() + [unresolved("XX900", -200, -260)], actual_kinds=ACTUAL)
+    assert verdict(c) == verdict(c, "-3h") == (0, 0, True)
+    assert p5.coincidence_passes(c)
+
+
+def test_coincidence_unresolved_row_counts_in_every_window_after_possible_from():
+    d = [det("AAL100", 10)]
+    for start, plus, minus in ((-260, 1, 1), (0, 1, 0), (260, 0, 0)):
+        late = unresolved("XX100", -200, start)
+        c = coinc(d, day_board() + [late], actual_kinds=ACTUAL)
+        assert (c["+3h"]["possible"], c["-3h"]["possible"]) == (plus, minus), start
+
+
+def test_coincidence_unresolved_row_uses_the_widest_tolerance():
+    # Shifted detection at 13:10; the widest tolerance lets it match a row up to
+    # 60 min later, and the row's eventual time type isn't known.
+    d = [det("AAL100", 10)]
+    edge = 190 - p5.ENV_LO.total_seconds() / 60
+    for start, possible in ((edge, 1), (edge + 1, 0)):
+        c = coinc(
+            d, day_board() + [unresolved("XX100", 200, start)], actual_kinds=ACTUAL
+        )
+        assert c["+3h"]["possible"] == possible
+
+
+@pytest.mark.parametrize(
+    "type_, kind, possible",
+    [("A320", "departure", 1), ("B77W", "departure", 0), (None, "departure", 1), ("A320", "arrival", 0)],
+)  # fmt: skip
+def test_coincidence_unresolved_row_by_aircraft_type(type_, kind, possible):
+    d = [det("BAW35LF", 10, type_="A320")]
+    b = day_board(type_="B77W") + [unresolved("XX900", -200, -260, kind, type_)]
+    assert coinc(d, b, actual_kinds=ACTUAL)["+3h"]["possible"] == possible
+
+
+def test_coincidence_unresolved_row_on_a_board_without_types():
+    # Rule 2 can't match on such a board, whenever the flight moved.
+    d = [det("BAW35LF", 10, type_="A320")]
+    c = coinc(d, day_board() + [unresolved("XX900", -200, -260)], actual_kinds=ACTUAL)
+    assert verdict(c) == (0, 0, True)
+
+
+def test_coincidence_unresolved_row_can_free_a_match_for_another_detection():
+    # AAL100 holds XX100 until YY100 moves closer to it. XX100 is then left over
+    # and makes the second A320 ambiguous, so the first one gets XX1 to itself:
+    # a match gained by a detection YY100 itself could never match.
+    d = [
+        det("BAW35LF", 0, type_="A320"),
+        det("BAW36LF", 45, type_="A320"),
+        det("AAL100", 59),
+    ]
+    rows = [board("XX1", 185, type_="A320", time_type="dep_unknown"),
+            board("XX100", 220, type_="A320", time_type="dep_unknown")]  # fmt: skip
+    late = unresolved("YY100", 0, 241, type_="B77W")
+    moved = {**late, "time": at(243), "time_type": "dep_unknown"}
+    assert moved["time"] >= late["possible_from"]
+    before, _ = p5.match_r4(d, rows, p5.COINCIDENCE_SHIFT, ACTUAL)
+    after, _ = p5.match_r4(d, rows + [moved], p5.COINCIDENCE_SHIFT, ACTUAL)
+    assert (set(before), set(after)) == ({2}, {0, 2})
+    assert verdict(coinc(d, rows + [late], actual_kinds=ACTUAL)) == (1, 2, True)
+
+
+def test_coincidence_unresolved_row_without_possible_from_may_have_moved_any_time():
+    # Codex 2026-12-20: scheduled 10:00, it may still have left at 13:10.
+    d = [det("AAL100", 10)]
+    late = board("XX100", 0, time_type="dep_scheduled")
+    c = coinc(d, day_board() + [late], actual_kinds=ACTUAL)
+    assert verdict(c) == verdict(c, "-3h") == (0, 1, True)
+
+
+def test_coincidence_matched_detection_is_not_also_possible():
+    # AAL100 already matches XX100; an unresolved YY100 could take the match,
+    # but it is one coincidental detection either way.
+    d = [det("AAL100", 10)]
+    b = day_board() + [board("XX100", 190), unresolved("YY100", 190, 100)]
+    c = coinc(d, b, actual_kinds=ACTUAL)
+    assert verdict(c) == (1, 0, True) and c["+3h"]["rate"] == 1.0
+
+
+@pytest.mark.parametrize("way, shift", [("+3h", 180), ("-3h", -180)])
+def test_coincidence_possible_bounds_every_way_the_flights_could_have_moved(way, shift):
+    """Brute force: whatever times the unresolved flights moved at, the matches
+    never exceed matches + possible."""
+    rng = random.Random(20261220 + shift)
+    delta = timedelta(minutes=shift)
+    actual_types = {
+        "departure": ["airborne", "offblock", "dep_unknown"],
+        "arrival": ["landed", "onblock", "arr_unknown"],
     }
-    c = coinc(d, day_board() + [late], actual_kinds={"departure"})
-    assert not c["+3h"]["measurable"] and not c["-3h"]["measurable"]
-    early = {**late, "possible_from": at(260)}  # could only move after both windows
-    c = coinc(d, day_board() + [early], actual_kinds={"departure"})
-    assert c["+3h"]["measurable"] and c["-3h"]["measurable"]
+    created = 0
+    for _ in range(300):
+        types = ["A320", "B738", None]
+        kinds = rng.choice([["departure"], ["arrival"], ["departure", "arrival"]])
+        d = [det(rng.choice(["AAL1", "DAL2", "BAW35LF", "BAW36LF", None]), rng.randrange(0, 60, 5),
+                 rng.choice(kinds), rng.choice(types)) for _ in range(rng.randint(1, 4))]  # fmt: skip
+        fixed = []
+        for _ in range(rng.randint(0, 3)):
+            kind = rng.choice(kinds)
+            fixed.append(board(rng.choice(["XX1", "XX2", "XX1/YY2", "ZZ9"]), shift + rng.randrange(-40, 70, 5),
+                               kind, rng.choice(types), rng.choice(actual_types[kind])))  # fmt: skip
+        late = []
+        for _ in range(rng.randint(1, 2)):
+            row = unresolved(rng.choice(["XX1", "XX2", "ZZ8"]), 0, shift + rng.choice([-240, 20, 50]),
+                             rng.choice(kinds), rng.choice(types))  # fmt: skip
+            if rng.random() < 0.25:
+                del row["possible_from"]
+            late.append(row)
+        c = p5.coincidence(d, fixed + late, list(range(len(d))), ACTUAL, FULL)[way]
+        ends = [rng.choice(actual_types[b["kind"]]) for b in late]
+        most = 0
+        for when in itertools.product(
+            [None, *range(shift - 40, shift + 80, 10)], repeat=len(late)
+        ):
+            rows = [{**b, "time": at(m), "time_type": e} for b, m, e in zip(late, when, ends)
+                    if m is not None and at(m) >= b.get("possible_from", at(m))]  # fmt: skip
+            most = max(most, len(p5.match_r4(d, fixed + rows, delta, ACTUAL)[0]))
+        assert most <= c["matches"] + c["possible"], (d, fixed, late)
+        created += c["matches"] < most
+    assert created > 30  # the flights' times really did create matches
 
 
 def test_coincidence_counts_typeless_fits_as_possible_on_a_typed_board():

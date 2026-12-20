@@ -800,13 +800,50 @@ def match_r4(
     return out, unid
 
 
-def could_move_in(b: dict, lo: datetime, hi: datetime) -> bool:
-    """A row without an actual time could have moved in [lo, hi]: from its
-    possible_from on, if the reader gives one (it may be late without limit),
-    else at its scheduled time."""
-    if "possible_from" in b:
-        return b["possible_from"] <= hi
-    return lo <= b["time"] <= hi
+def could_move_by(b: dict, t: datetime) -> bool:
+    """Whether a row without an actual time could have moved by t: from its
+    possible_from on (it may be late without limit), or at any time if the
+    reader gives none."""
+    return "possible_from" not in b or b["possible_from"] <= t
+
+
+def possible_from_unresolved(
+    sub: list[dict], board: list[dict], actual_kinds: set[str], shift: timedelta, typed_board: bool
+) -> set[int]:
+    """The detections whose match could depend on when an unresolved row (no
+    actual time, on a kind that has them) moved. Link every detection to every
+    row it could match, by number (rule 1) or aircraft type (rule 2, a row with
+    no type fits any), an unresolved row at any time it could have moved. An
+    unresolved flight can also change matches it has no link to, by taking a
+    row or making another detection ambiguous, but only along such links: every
+    detection connected to an unresolved row is returned, no other can change."""
+    links: list[set[int]] = []
+    for d in sub:
+        t = d["time"] + shift
+        n, dtype = plain_number(d["callsign"]), norm_type(d["type"])
+        row_ids = set()
+        for j, b in enumerate(board):
+            if b["kind"] != d["kind"]:
+                continue
+            if excluded(b, actual_kinds):
+                # its eventual time type isn't known: the widest tolerances
+                if not could_move_by(b, t - ENV_LO):
+                    continue
+            elif not in_tolerance(d, b, shift):
+                continue
+            if n is not None:
+                fits = n in board_numbers(b)
+            else:
+                fits = typed_board and dtype is not None and norm_type(b["type"]) in (None, dtype)
+            if fits:
+                row_ids.add(j)
+        links.append(row_ids)
+    reached = {j for j, b in enumerate(board) if excluded(b, actual_kinds)}
+    touched: set[int] = set()
+    while new := {i for i, row_ids in enumerate(links) if i not in touched and row_ids & reached}:
+        touched |= new
+        reached = reached.union(*(links[i] for i in new))
+    return touched
 
 
 def coincidence(
@@ -821,11 +858,13 @@ def coincidence(
     detection that a row with no aircraft type fits counts as coincidental too,
     since with the type known it might match; a board with no aircraft types
     at all is exempt (rule 2 can't match on it in the recorded hour either).
+    A listed flight without an actual time may have moved at any time it could
+    have: every detection whose match could depend on it counts as coincidental
+    (owner, 2026-12-20; before, one such flight made the check unmeasurable).
     A direction is measurable only if, for each
     movement kind among the detections, the board reader declared its capture
     complete over the whole range a shifted detection could match (shifted
-    times widened by the tolerances), and no row of that kind without an
-    actual time could have moved in that range. The check needs both directions."""
+    times widened by the tolerances). The check needs both directions."""
     sub = [det[i] for i in hour]
     typed_board = any(norm_type(b["type"]) for b in board)
     out = {}
@@ -834,6 +873,8 @@ def coincidence(
         matched, _ = match_r4(sub, board, shift, actual_kinds, possible)
         if not typed_board:
             possible = set()
+        possible |= possible_from_unresolved(sub, board, actual_kinds, shift, typed_board)
+        possible -= set(matched)
         measurable = bool(sub)
         for kind in {d["kind"] for d in sub}:
             times = [d["time"] + shift for d in sub if d["kind"] == kind]
@@ -841,15 +882,10 @@ def coincidence(
             span = coverage.get(kind)
             if span is None or not (span[0] <= lo and hi <= span[1]):
                 measurable = False
-            elif any(
-                b["kind"] == kind and excluded(b, actual_kinds) and could_move_in(b, lo, hi)
-                for b in board
-            ):
-                measurable = False
         out[name] = {
             "detections": len(sub),
             "matches": len(matched),
-            "possible": len(possible),  # typeless rows: might have matched
+            "possible": len(possible),  # might have matched: typeless or unresolved rows
             "measurable": measurable,
             "rate": (
                 round((len(matched) + len(possible)) / len(sub), 3) if sub else None
@@ -1012,7 +1048,8 @@ def main() -> int:
         )
         basis = None if margins is None else (
             "conditional: each capture lists the board completely over its listing span, and no flight "
-            "the board never listed ran later or earlier than the board_margins")
+            "the board never listed ran later or earlier than the board_margins; a listed flight without an "
+            "actual time counts every detection it could affect as coincidental")
         extra = {"coincidence": coinc, "coincidence_basis": basis, "hour_checks": checks, "board_margins": margins,
                  "board_coverage": {k: [a.isoformat(), b.isoformat()] for k, (a, b) in coverage.items()},
                  "actual_times_by_kind": {k: k in actual_kinds for k in sorted(hour_kinds)}}  # fmt: skip

@@ -17,6 +17,13 @@ Locked pilot decisions live in [development-plan.md §1](development-plan.md) an
 
 ## Entries
 
+### D-016: P5′ chance-match check bounds unresolved flights instead of failing on them (2026-12-20)
+- **Decision:** In the ±3 h coincidence check, a listed flight without an actual time no longer makes a direction unmeasurable. Every shifted detection whose match could depend on when that flight moved (linked by flight number or aircraft type, directly or through other rows and detections) counts as coincidental. The 1% limit, the board-coverage requirement and the tolerances are unchanged.
+- **Why:** SFO drops flights about 4 h after their scheduled time, and DFW drops the day's flights at local midnight. Long-delayed flights therefore never get an actual time (DFW 2026-12-19: 31 still unresolved in the last capture; SFO 2026-12-19 08–11 UTC: 2 of 68), and under the old rule any one of them failed the hour. The new count is an upper bound on coincidental matches, so it still assumes the worst.
+- **Alternatives considered:** keeping the rule (of these three boards, probably only Changi could be validated); ignoring unresolved flights (would hide possible matches).
+- **Source:** owner, 2026-12-20, before any SFO, DFW or Changi validation hour was compared; [proposal §5](movement-confidence-proposal.md); `scripts/p5_compare.py`
+- **Status:** accepted
+
 ### D-015: adsb.lol API key, quota cooldown, one key per deployment (2026-12-02)
 - **Decision:**
   - An optional `ADSBLOL_API_KEY` is sent only as `x-api-key`. A 429 becomes `quota_exhausted` / `daily_budget`, and starts a shared cooldown until the reset, scoped per key by a one-way fingerprint.

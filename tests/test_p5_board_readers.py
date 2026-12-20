@@ -124,7 +124,7 @@ def test_unresolved_row_could_move_any_time_from_its_schedule(tmp_path):
     (row,) = p5.sfo(str(tmp_path), "SFO")["rows"]
     assert row["time_type"] == "dep_scheduled"
     assert row["possible_from"] == s - p5.MIN_EARLY
-    assert p5.could_move_in(row, s + 10 * MIN, s + 20 * MIN)
+    assert p5.could_move_by(row, s + 20 * MIN)
 
 
 def test_unresolved_row_could_move_early_before_its_listing(tmp_path):
@@ -423,18 +423,18 @@ def test_changi_without_requests_declares_no_coverage(tmp_path):
 # -- Use in the comparison
 
 
-def test_unresolved_row_blocks_windows_after_possible_from():
+def test_unresolved_row_could_move_any_time_from_possible_from():
     row = {
         "kind": "departure",
         "time": C0,
         "time_type": "dep_scheduled",
         "possible_from": C0 - 5 * HOUR,
     }
-    assert p5.could_move_in(row, C0 + 2 * HOUR, C0 + 3 * HOUR)  # late without limit
-    assert not p5.could_move_in(row, C0 - 8 * HOUR, C0 - 6 * HOUR)
-    legacy = {k: v for k, v in row.items() if k != "possible_from"}
-    assert not p5.could_move_in(legacy, C0 + 2 * HOUR, C0 + 3 * HOUR)
-    assert p5.could_move_in(legacy, C0 - HOUR, C0 + HOUR)
+    assert p5.could_move_by(row, C0 + 20 * HOUR)  # late without limit
+    assert p5.could_move_by(row, C0 - 5 * HOUR)
+    assert not p5.could_move_by(row, C0 - 6 * HOUR)
+    del row["possible_from"]  # no lower bound known: any time
+    assert p5.could_move_by(row, C0 - 20 * HOUR)
 
 
 @pytest.mark.parametrize("board", ["sfo", "dfw", "changi"])
@@ -483,7 +483,7 @@ def test_changi_revised_cancellation_leaves_missing_evidence(tmp_path):
         changi_page(changi_row("SQ1", sched="2026-12-08 20:30", status="Cancelled")),
     )
     (row,) = p5.changi(str(tmp_path), "SIN")["rows"]
-    assert row["time_type"] == "dep_scheduled" and p5.could_move_in(row, C0, C0 + HOUR)
+    assert row["time_type"] == "dep_scheduled" and p5.could_move_by(row, C0 + HOUR)
 
 
 def test_lag_bound_follows_a_corrected_actual_time(tmp_path):
