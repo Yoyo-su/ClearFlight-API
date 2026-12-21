@@ -497,6 +497,16 @@ class TestInferred:
             ("departure", "NEXT3"),
         ]
 
+    @pytest.mark.it(
+        "a blank arrival is never filled, even with no ground fix on record"
+    )
+    def test_late_callsign_departures_only(self):
+        blank = {"id": "abc123", "callsign": None, "time_to": at(0).isoformat()}
+        state = mv.empty_state()
+        state["movements"] = [{**blank, "kind": k} for k in ("arrival", "departure")]
+        mv.fill_callsign(state, "abc123", "NEXT3", at(1))
+        assert [m["callsign"] for m in state["movements"]] == [None, "NEXT3"]
+
     @pytest.mark.it("a ground fix after the departure ends the wait for a callsign")
     def test_late_callsign_next_flight(self):
         state = run(
