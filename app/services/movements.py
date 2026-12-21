@@ -193,6 +193,11 @@ def recently_observed(state: dict, target_id: str, t: datetime) -> bool:
     return last is not None and t - parse(last) < DEDUPE
 
 
+def recently_withdrawn(state: dict, target_id: str, t: datetime) -> bool:
+    last = state["recent"].get(target_id, {}).get("withdrawn")
+    return last is not None and t - parse(last) < REAPPEAR
+
+
 def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
     """Process one fresh provider answer for the viewed airport (spec §3-§4)."""
     if is_replay(result, state):
@@ -229,7 +234,10 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
             "seen": iso(t),  # the last usable poll the aircraft was present in
         }
         seen.add(target.id)
-        if target.callsign and not target.on_ground:
+        if target.on_ground:
+            # Back on the ground: a later callsign may be the next flight's.
+            state["recent"].setdefault(target.id, {})["ground"] = iso(t)
+        elif target.callsign:
             fill_callsign(state, target.id, target.callsign, t)
         if status == "airborne":
             cov["airborne"] += 1
@@ -320,7 +328,7 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
             and (fix["vr"] or 0) > INFER_RATE_FPM
             and low_and_close(fix, ctx, DEPARTURE_NM, DEPARTURE_AGL_FT)
             and not recently_observed(state, target.id, t)
-            and "withdrawn" not in state["recent"].get(target.id, {})
+            and not recently_withdrawn(state, target.id, t)
         ):
             add_movement(
                 state,
@@ -371,13 +379,16 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
 
 def fill_callsign(state: dict, target_id: str, callsign: str, t: datetime) -> None:
     """Some aircraft send no callsign at first: a departure recorded without one
-    takes the first that aircraft sends within LATE_CALLSIGN (D-017)."""
+    takes the first that aircraft sends within LATE_CALLSIGN, unless it has been
+    seen on the ground since (D-017)."""
+    ground = state["recent"].get(target_id, {}).get("ground")
     for m in state["movements"]:
         if (
             m["id"] == target_id
             and m["kind"] == "departure"
             and not m["callsign"]
             and t - parse(m["time_to"]) <= LATE_CALLSIGN
+            and (ground is None or parse(ground) < parse(m["time_to"]))
         ):
             m["callsign"] = callsign
 
@@ -393,8 +404,8 @@ def withdraw_reappeared(state: dict, target_id: str, t: datetime) -> None:
             state["movements"].remove(m)
             recent = state["recent"].setdefault(target_id, {})
             recent.pop("arrival", None)
-            # A go-around, not a take-off: no inferred departure until trim()
-            # drops this, even if a window break makes the aircraft look new.
+            # A go-around, not a take-off: no first-seen departure for REAPPEAR,
+            # even if a window break makes the aircraft look new.
             recent["withdrawn"] = iso(t)
 
 

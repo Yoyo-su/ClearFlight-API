@@ -481,15 +481,61 @@ class TestInferred:
         "a known callsign is never replaced, and arrivals stay as they were"
     )
     def test_late_callsign_only_blank_departures(self):
-        state = run(poll(0), poll(0.5, self.climbing(callsign="OLD1")),
-                    poll(1, self.climbing(callsign="NEW2", alt=5000, lon_nm=-6)))  # fmt: skip
+        state = run(
+            poll(0),
+            poll(0.5, self.climbing(callsign="OLD1")),
+            poll(1, self.climbing(callsign="NEW2", alt=5000, lon_nm=-6)),
+        )
         assert [m["callsign"] for m in state["movements"]] == ["OLD1"]
-        landed = target(state="ground", callsign=None)
-        state = run(poll(0, target(state="air", alt=300, vr=-700, callsign=None)),
-                    poll(0.5, landed), poll(1, target(callsign="NEXT3")))  # fmt: skip
+        state = run(
+            poll(0, target(state="air", alt=300, vr=-700, callsign=None)),
+            poll(0.5, target(callsign=None)),
+            poll(1, target(state="air", alt=300, vr=1500, callsign="NEXT3")),
+        )
         assert [(m["kind"], m["callsign"]) for m in state["movements"]] == [
-            ("arrival", None)
+            ("arrival", None),
+            ("departure", "NEXT3"),
         ]
+
+    @pytest.mark.it("a ground fix after the departure ends the wait for a callsign")
+    def test_late_callsign_next_flight(self):
+        state = run(
+            poll(0),
+            poll(0.5, self.climbing(callsign=None)),
+            poll(2, target(callsign="NEXT3")),
+            poll(2.5, self.climbing(callsign="NEXT3")),
+        )
+        assert [(m["kind"], m["callsign"]) for m in state["movements"]] == [
+            ("departure", None),
+            ("arrival", "NEXT3"),
+        ]
+
+    @pytest.mark.it("the go-around block lasts 10 min from the withdrawal, not longer")
+    @pytest.mark.parametrize("minutes, found", [(11, False), (12, True)])
+    def test_go_around_block_ends(self, minutes, found):
+        state = run(
+            poll(0, target(state="air", alt=700, vr=-700, lon_nm=-3)),
+            poll(0.5),
+            poll(1),
+            poll(1.5, self.climbing(alt=2000, lon_nm=-3)),  # withdrawn here
+            "busy",
+            poll(minutes - 1),
+            poll(minutes, self.climbing(alt=2500, lon_nm=-3.8)),
+        )
+        assert kinds(state) == ([("departure", "inferred")] if found else [])
+
+    @pytest.mark.it("a take-off seen from the ground still counts after a withdrawal")
+    def test_ground_evidence_after_withdrawal(self):
+        state = run(
+            poll(0, target(state="air", alt=700, vr=-700, lon_nm=-3)),
+            poll(0.5),
+            poll(1),
+            poll(1.5, self.climbing(alt=2000, lon_nm=-3)),
+            poll(4, target()),
+            poll(4.5),
+            poll(5, self.climbing()),
+        )
+        assert kinds(state) == [("departure", "inferred")]
 
     @pytest.mark.it("arrival limits reach 3.5 nm, still below 1,500 ft above field")
     @pytest.mark.parametrize(

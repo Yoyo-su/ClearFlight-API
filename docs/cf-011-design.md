@@ -67,8 +67,8 @@ On the airport page, below the live map, a **"Recent movements"** list:
   - **low:** below 3,000 ft above field elevation (D-017; was 1,500 ft);
   - **close:** within 4 nm of the attributed airport's reference point (D-017; was 2 nm);
   - **climbing:** above +200 fpm.
-- **Late callsign (D-017):** a departure recorded without a callsign takes the first one the same aircraft sends within 5 min. A callsign is never replaced, or taken from a fix on the ground.
-- **Go-around (D-017):** after an inferred arrival is withdrawn, the aircraft gives no inferred departure for 10 min, even across a window break.
+- **Late callsign (D-017):** a departure recorded without a callsign takes the first one the same aircraft sends within 5 min. A callsign is never replaced, or taken from a fix on the ground or after one.
+- **Go-around (D-017):** after an inferred arrival is withdrawn, being first seen climbing gives no departure for 10 min, even across a window break. A ground fix followed by an airborne one still does.
 - **Inferred arrival:** the aircraft is **last seen airborne** below 1,500 ft above field elevation, within 3.5 nm (D-017; was 2 nm) and **descending** (below −200 fpm), and is **absent from the next 2 consecutive usable polls in the same window**.
 - **Never inferred:**
   - at window edges;
