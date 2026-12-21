@@ -1,6 +1,6 @@
 # Proposal: wider limits for inferred movements
 
-**Status:** draft for the owner, 2026-12-21. Nothing is implemented. It would amend [cf-011-design.md](cf-011-design.md) §3 (V3).
+**Status:** approved by the owner, 2026-12-21 (all three changes, every airport; D-017). Amends [cf-011-design.md](cf-011-design.md) §3 (V3).
 **Why:** Changi [failed validation](validation/2026-12-20-wsss-p5.md) with 44% of movements found. 60 of its 63 missed departures were in the position data but first seen outside the limits (2 nm, 1,500 ft).
 
 ## Proposed changes
@@ -12,7 +12,7 @@
 
 Change 1 is what was asked for. Changes 2 and 3 are separate: the tests showed that change 1 alone doesn't reach 90% at Changi.
 
-**Kept as they are:** climbing or descending over 200 fpm, never on the first poll of a window, the 10-minute rules, 2 absent polls for arrivals, nearest-airport attribution, and the "inferred" label. The coverage counter for low aircraft keeps its 2 nm / 1,500 ft gate, so coverage labels don't shift.
+**Kept as they are:** climbing or descending over 200 fpm, never a departure on the first poll of a window, the 10-minute rules, 2 absent polls for arrivals, nearest-airport attribution, and the "inferred" label. The coverage counter for low aircraft keeps its 2 nm / 1,500 ft gate, so coverage labels don't shift.
 
 **Where it applies:** at every airport, not only those without ground data. One rule is simpler, and it adds few unconfirmed departures where low coverage is good (below).
 
@@ -28,7 +28,7 @@ Change 1 is what was asked for. Changes 2 and 3 are separate: the tests showed t
 - **These figures are fitted.** The limits were chosen on these hours, so they show what is possible, not a validated result.
 
 ## Evidence: false departures at airports where the ground is visible
-Ground positions and everything below 1,000 ft within 8 nm were hidden, so the airports look like Changi. Each inferred departure was then checked against the full data (KSFO, KJFK and VHHH probes, one KDFW recording; no KSFO validation hours were used).
+Ground positions and everything below 1,000 ft within 8 nm were hidden, so the airports look like Changi. Each inferred departure was then checked against the full data. This compares the detector with itself, not with an airport board, so it shows whether planes were really there, not a proven error rate (KSFO, KJFK and VHHH probes, one KDFW recording; no KSFO validation hours were used).
 
 | Of 339 departures inferred with change 1 | Count |
 |---|---|
@@ -49,6 +49,10 @@ None had flown in from beyond 6 nm. In the same setup, the current limits infer 
 - Both need a separate decision, for example a board that lists cargo. They shouldn't be solved by loosening the detector.
 
 ## Risks
+- **Another airport's traffic:** a departure is given to the nearest airport in our catalogue at the point where the plane is first seen. With a wider distance, a plane that left a nearby airport and is first seen closer to this one is counted here, and an airfield missing from the catalogue can't claim its own traffic. Near Changi, Paya Lebar (5.1 nm) and Seletar (8.6 nm) are both in it. The reverse can happen with arrivals.
+- **Inferred before observed:** an inferred movement blocks a later observed one of the same kind for 10 minutes. This rule isn't new, and in recordings from six airports the observed counts were the same with the old and new limits.
+- **Go-arounds across a feed gap:** the design critique showed that a go-around could be counted as a departure after a failed poll. An aircraft whose inferred arrival is withdrawn now can't give an inferred departure for 10 minutes. If the failed poll comes before the arrival is inferred, the gap remains.
+- **Stored state:** movements found under the old limits stay in the store until they expire, at most 6 hours. The format is the same, so nothing needs migrating.
 - **Go-arounds and nearby airports:** an aircraft that reappears climbing after being lost could be taken for a departure. The tests found no clear case, but had few nearby-airport situations. Attribution still drops anything almost equally close to two airports.
 - **Times:** a departure is timed when first seen, so wider limits can put it slightly later. Tolerances don't change.
 

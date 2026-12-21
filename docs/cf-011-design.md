@@ -64,10 +64,12 @@ On the airport page, below the live map, a **"Recent movements"** list:
 
 **Inferred movements** (fallback when there's no ground fix; **[V1]**, **[V3]**):
 - **Inferred departure:** the aircraft is **first seen airborne** at a usable poll that isn't the first of a watched window. That fix is:
-  - **low:** below 1,500 ft above field elevation;
-  - **close:** within 2 nm of the attributed airport's reference point;
+  - **low:** below 3,000 ft above field elevation (D-017; was 1,500 ft);
+  - **close:** within 4 nm of the attributed airport's reference point (D-017; was 2 nm);
   - **climbing:** above +200 fpm.
-- **Inferred arrival:** the aircraft is **last seen airborne** low, close and **descending** (below −200 fpm), and is **absent from the next 2 consecutive usable polls in the same window**.
+- **Late callsign (D-017):** a departure recorded without a callsign takes the first one the same aircraft sends within 5 min. A callsign is never replaced, or taken from a fix on the ground.
+- **Go-around (D-017):** after an inferred arrival is withdrawn, the aircraft gives no inferred departure for 10 min, even across a window break.
+- **Inferred arrival:** the aircraft is **last seen airborne** below 1,500 ft above field elevation, within 3.5 nm (D-017; was 2 nm) and **descending** (below −200 fpm), and is **absent from the next 2 consecutive usable polls in the same window**.
 - **Never inferred:**
   - at window edges;
   - when the aircraft has an observed transition within 10 min;
@@ -197,7 +199,7 @@ Every key has a TTL: movements, windows and polls 6 h, refreshed on write; aircr
 |---|---|---|
 | V1 | Detection types | **Observed plus inferred**, always labelled; inferred only where no ground fix exists (needed for airports like WSSS and parts of RKSI) |
 | V2 | Attribution | **Nearest catalogue airport within 4 nm; dropped if ambiguous** (second-nearest within 1 nm) |
-| V3 | Inferred guards | **Below 1,500 ft above field, within 2 nm, climbing or descending above 200 fpm; arrivals confirmed after 2 absent polls; withdrawn on reappearance within 10 min** |
+| V3 | Inferred guards (limits amended by D-017) | **Departures below 3,000 ft above field, within 4 nm; arrivals below 1,500 ft, within 3.5 nm; climbing or descending above 200 fpm; arrivals confirmed after 2 absent polls; withdrawn on reappearance within 10 min** |
 | V4 | Retention and list | **6 h store; the list shows the newest 100** |
 | V5 | P5 board capture | **Claude captures each airport's public board during the recorded hour** (fetching the page, or the owner pastes it if the page can't be fetched) and writes the comparison; the owner reviews the result |
 | V6 | Helicopters | **Excluded** (they use pads, not runways; they would create false movements) |

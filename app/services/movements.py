@@ -25,10 +25,14 @@ RETENTION = timedelta(hours=6)  # movements and windows (V4)
 COVERAGE_TTL = timedelta(hours=24)
 DEDUPE = timedelta(minutes=10)  # one movement per aircraft and kind
 REAPPEAR = timedelta(minutes=10)  # withdraws an inferred arrival
+LATE_CALLSIGN = timedelta(minutes=5)  # a blank departure callsign is filled within this
 ATTRIBUTION_NM = 4.0  # nearest airport within (V2)
 AMBIGUITY_NM = 1.0  # second-nearest closer than nearest + this: dropped (V2)
-INFER_NM = 2.0  # inferred: within this of the attributed airport (V3)
-INFER_AGL_FT = 1500  # inferred: below this above field elevation (V3)
+# Inferred movements: within this distance of the attributed airport and below
+# this height above field elevation (V3, D-017)
+DEPARTURE_NM, DEPARTURE_AGL_FT = 4.0, 3000
+ARRIVAL_NM, ARRIVAL_AGL_FT = 3.5, 1500
+LOW_TRAFFIC_NM, LOW_TRAFFIC_AGL_FT = 2.0, 1500  # coverage mode's evidence only (§4)
 INFER_RATE_FPM = 200  # inferred: climbing/descending faster than this (V3)
 ABSENT_POLLS = 2  # inferred arrival: absent from this many usable polls (V3)
 GAP_INFER = timedelta(
@@ -173,12 +177,14 @@ def add_movement(
     return True
 
 
-def low_and_close(fix: dict, ctx: AirportContext) -> bool:
+def low_and_close(
+    fix: dict, ctx: AirportContext, limit_nm: float, limit_agl_ft: int
+) -> bool:
     if ctx.elevation_ft is None or fix["alt"] is None:
         return False
     return (
-        fix["alt"] - ctx.elevation_ft < INFER_AGL_FT
-        and attribute(fix["lat"], fix["lon"], ctx, INFER_NM) == ctx.code
+        fix["alt"] - ctx.elevation_ft < limit_agl_ft
+        and attribute(fix["lat"], fix["lon"], ctx, limit_nm) == ctx.code
     )
 
 
@@ -223,11 +229,15 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
             "seen": iso(t),  # the last usable poll the aircraft was present in
         }
         seen.add(target.id)
+        if target.callsign and not target.on_ground:
+            fill_callsign(state, target.id, target.callsign, t)
         if status == "airborne":
             cov["airborne"] += 1
         if status == "ground" and target.distance_nm <= ATTRIBUTION_NM:
             cov["ground_near"] += 1
-        if status == "airborne" and low_and_close(fix, ctx):
+        if status == "airborne" and low_and_close(
+            fix, ctx, LOW_TRAFFIC_NM, LOW_TRAFFIC_AGL_FT
+        ):
             cov["low_air_near"] += 1
         prev = state["aircraft"].get(target.id)
         if status == "unknown":
@@ -308,8 +318,9 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
             and not first_of_window
             and status == "airborne"
             and (fix["vr"] or 0) > INFER_RATE_FPM
-            and low_and_close(fix, ctx)
+            and low_and_close(fix, ctx, DEPARTURE_NM, DEPARTURE_AGL_FT)
             and not recently_observed(state, target.id, t)
+            and "withdrawn" not in state["recent"].get(target.id, {})
         ):
             add_movement(
                 state,
@@ -332,7 +343,7 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
             prev["t"] == previous_poll
             and prev["state"] == "airborne"
             and (prev["vr"] or 0) < -INFER_RATE_FPM
-            and low_and_close(prev, ctx)
+            and low_and_close(prev, ctx, ARRIVAL_NM, ARRIVAL_AGL_FT)
         ):
             state["pending"].setdefault(target_id, {"fix": prev, "absent": 0})
         candidate = state["pending"].get(target_id)
@@ -358,6 +369,19 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
     return state
 
 
+def fill_callsign(state: dict, target_id: str, callsign: str, t: datetime) -> None:
+    """Some aircraft send no callsign at first: a departure recorded without one
+    takes the first that aircraft sends within LATE_CALLSIGN (D-017)."""
+    for m in state["movements"]:
+        if (
+            m["id"] == target_id
+            and m["kind"] == "departure"
+            and not m["callsign"]
+            and t - parse(m["time_to"]) <= LATE_CALLSIGN
+        ):
+            m["callsign"] = callsign
+
+
 def withdraw_reappeared(state: dict, target_id: str, t: datetime) -> None:
     for m in list(state["movements"]):
         if (
@@ -367,7 +391,11 @@ def withdraw_reappeared(state: dict, target_id: str, t: datetime) -> None:
             and t - parse(m["time_to"]) < REAPPEAR
         ):
             state["movements"].remove(m)
-            state["recent"].get(target_id, {}).pop("arrival", None)
+            recent = state["recent"].setdefault(target_id, {})
+            recent.pop("arrival", None)
+            # A go-around, not a take-off: no inferred departure until trim()
+            # drops this, even if a window break makes the aircraft look new.
+            recent["withdrawn"] = iso(t)
 
 
 def trim(state: dict, now: datetime) -> None:

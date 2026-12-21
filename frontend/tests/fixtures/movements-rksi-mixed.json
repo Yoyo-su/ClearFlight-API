@@ -69,7 +69,7 @@
         "kind": "departure",
         "method": "inferred",
         "id": "781328",
-        "callsign": null,
+        "callsign": "CCA440",
         "time_from": "2026-10-30T07:48:25.500000Z",
         "time_to": "2026-10-30T07:49:57.500000Z",
         "distance_nm": 1.5

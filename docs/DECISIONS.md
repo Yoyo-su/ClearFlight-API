@@ -17,6 +17,13 @@ Locked pilot decisions live in [development-plan.md §1](development-plan.md) an
 
 ## Entries
 
+### D-017: Wider limits for inferred movements, and late callsigns (2026-12-21)
+- **Decision:** At every airport: an inferred departure is first seen within 4 nm and below 3,000 ft above field (was 2 nm, 1,500 ft); an inferred arrival is last seen within 3.5 nm (was 2 nm), still below 1,500 ft; a departure recorded without a callsign takes the first one that aircraft sends within 5 min. The coverage mode keeps its 2 nm / 1,500 ft evidence gate.
+- **Why:** WSSS found only 21 of 84 departures; 60 of the 63 missed were in the data but first seen outside the limits. With the change its three hours reach 91% found. The limits were chosen on those hours, so WSSS is a calibration airport and this isn't a validation.
+- **Alternatives considered:** departure limits only (84% found); 5–6 nm (one more departure); requiring the aircraft to be heading away from the airport (removed real departures at KJFK).
+- **Source:** owner, 2026-12-21, before any KSFO or KDFW validation hour was compared; [proposal and evidence](inferred-movement-limits-proposal.md); amends D-014
+- **Status:** accepted
+
 ### D-016: P5′ chance-match check bounds unresolved flights instead of failing on them (2026-12-20)
 - **Decision:** In the ±3 h coincidence check, a listed flight without an actual time no longer makes a direction unmeasurable. Every shifted detection whose match could depend on when that flight moved (linked by flight number or aircraft type, directly or through other rows and detections) counts as coincidental. The 1% limit, the board-coverage requirement and the tolerances are unchanged.
 - **Why:** SFO drops flights about 4 h after their scheduled time, and DFW drops the day's flights at local midnight. Long-delayed flights therefore never get an actual time (DFW 2026-12-19: 31 still unresolved in the last capture; SFO 2026-12-19 08–11 UTC: 2 of 68), and under the old rule any one of them failed the hour. The new count is an upper bound on coincidental matches, so it still assumes the worst.

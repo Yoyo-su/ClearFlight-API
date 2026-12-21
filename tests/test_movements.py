@@ -120,7 +120,8 @@ class TestRecorded:
     @pytest.mark.it("WSSS: no ground fixes, so inferred movements only")
     def test_wsss(self):
         state, counts = self.replay("wsss", "WSSS")
-        assert counts == {("departure", "inferred"): 7, ("arrival", "inferred"): 5}
+        # SIA705 is last seen at 2.6 nm and 475 ft, so only the 3.5 nm arrival limit finds it.
+        assert counts == {("departure", "inferred"): 7, ("arrival", "inferred"): 6}
         assert mv.coverage_mode(state)[0] == "airborne_only"
 
     @pytest.mark.it(
@@ -363,16 +364,142 @@ class TestInferred:
     @pytest.mark.parametrize(
         "change",
         [
-            {"alt": 1700},
-            {"lon_nm": 2.5},
-            {"vr": 100},
+            {"alt": 3100},
+            {"lon_nm": -4.1},
+            {"vr": 200},
             {"vr": None},
-        ],  # 1600 AGL; >2 nm; slow; no rate
+        ],  # 3000 AGL; >4 nm; slow; no rate
     )
     def test_guards(self, change):
         assert kinds(run(poll(0), poll(0.5, self.climbing(**change)))) == []
         no_elevation = mv.AirportContext("HOME", 0.0, 0.0, None, (HOME, EAST))
         assert kinds(run(poll(0), poll(0.5, self.climbing()), ctx=no_elevation)) == []
+
+    @pytest.mark.it("departure limits reach 4 nm and just under 3,000 ft above field")
+    def test_departure_limits(self):
+        edge = self.climbing(alt=3099, lon_nm=-3.9)  # field at 100 ft; away from EAST
+        assert kinds(run(poll(0), poll(0.5, edge))) == [("departure", "inferred")]
+
+    @pytest.mark.it(
+        "a climb nearer to, or almost as near to, another airport is not ours"
+    )
+    @pytest.mark.parametrize("lon_nm, ours", [(1.9, True), (2.1, False), (3.5, False)])
+    def test_departure_neighbour(self, lon_nm, ours):
+        # EAST is 5 nm away: within 1 nm of equally close is dropped, nearer is EAST's.
+        state = run(poll(0), poll(0.5, self.climbing(alt=2500, lon_nm=lon_nm)))
+        assert kinds(state) == ([("departure", "inferred")] if ours else [])
+
+    @pytest.mark.it("a go-around lost on approach and seen climbing is not a departure")
+    def test_go_around(self):
+        state = run(
+            poll(0, target(state="air", alt=700, vr=-700, lon_nm=-3)),
+            poll(0.5),
+            poll(1),
+            poll(1.5, self.climbing(alt=2000, lon_nm=-3)),
+        )
+        assert kinds(state) == []  # the inferred arrival is withdrawn, no departure
+
+    @pytest.mark.it("nor when a failed poll made the detector forget the aircraft")
+    @pytest.mark.parametrize(
+        "minutes, expected",
+        [
+            (2, []),
+            (10.5, []),
+            (11.5, [("arrival", "inferred"), ("departure", "inferred")]),
+        ],
+    )
+    def test_go_around_after_break(self, minutes, expected):
+        # The arrival is inferred at 1 min; an aircraft back after 10 min is a new flight.
+        state = run(
+            poll(0, target(state="air", alt=700, vr=-700, lon_nm=-3)),
+            poll(0.5),
+            poll(1),
+            "busy",
+            poll(minutes - 0.5),
+            poll(minutes, self.climbing(alt=2500, lon_nm=-3.8)),
+        )
+        assert kinds(state) == expected
+
+    @pytest.mark.it("a withdrawn arrival keeps blocking a departure after a second gap")
+    def test_go_around_two_gaps(self):
+        state = run(
+            poll(0, target(state="air", alt=700, vr=-700, lon_nm=-3)),
+            poll(0.5),
+            poll(1),
+            poll(1.5, self.climbing(alt=2000, lon_nm=-3)),
+            "busy",
+            poll(2),
+            poll(2.5, self.climbing(alt=2900, lon_nm=-3.8)),
+        )
+        assert kinds(state) == []
+
+    @pytest.mark.it("wider limits don't change what counts as low traffic for coverage")
+    def test_coverage_gate_unchanged(self):
+        for change, low in (({}, 1), ({"alt": 1601}, 0), ({"lon_nm": -2.1}, 0)):
+            state = run(poll(0), poll(0.5, self.climbing(**change)))
+            assert state["coverage"][0]["low_air_near"] == low, change
+
+    @pytest.mark.it(
+        "a departure without a callsign takes the first one sent within 5 min"
+    )
+    def test_late_callsign(self):
+        polls = [poll(0), poll(0.5, self.climbing(callsign=None)),
+                 poll(1, self.climbing(callsign=None, alt=4000, lon_nm=-5)),
+                 poll(1.5, self.climbing(callsign="SIA32", alt=5000, lon_nm=-7)),
+                 poll(2, self.climbing(callsign="SIA33", alt=6000, lon_nm=-9))]  # fmt: skip
+        assert run(*polls[:3])["movements"][0]["callsign"] is None
+        [m] = run(*polls)["movements"]
+        assert m["callsign"] == "SIA32"
+        assert (m["time_from"], m["time_to"]) == (
+            at(0).isoformat(),
+            at(0.5).isoformat(),
+        )
+
+    @pytest.mark.it("the late callsign ends at 5 min and is per aircraft")
+    @pytest.mark.parametrize(
+        "minutes, id, expected",
+        [(5.5, "abc123", "SIA32"), (6, "abc123", None), (1, "def456", None)],
+    )
+    def test_late_callsign_limits(self, minutes, id, expected):
+        state = run(poll(0), poll(0.5, self.climbing(callsign=None)))
+        state = run(
+            poll(minutes, target(id=id, state="air", alt=9000, vr=1500, lon_nm=-9, callsign="SIA32")),
+            state=state,
+        )  # fmt: skip
+        assert [m["callsign"] for m in state["movements"]] == [expected]
+
+    @pytest.mark.it("a callsign sent on the ground is another flight's")
+    def test_late_callsign_ground(self):
+        state = run(
+            poll(0),
+            poll(0.5, self.climbing(callsign=None)),
+            poll(4, target(callsign="NEXT3")),
+        )
+        assert [m["callsign"] for m in state["movements"]] == [None]
+
+    @pytest.mark.it(
+        "a known callsign is never replaced, and arrivals stay as they were"
+    )
+    def test_late_callsign_only_blank_departures(self):
+        state = run(poll(0), poll(0.5, self.climbing(callsign="OLD1")),
+                    poll(1, self.climbing(callsign="NEW2", alt=5000, lon_nm=-6)))  # fmt: skip
+        assert [m["callsign"] for m in state["movements"]] == ["OLD1"]
+        landed = target(state="ground", callsign=None)
+        state = run(poll(0, target(state="air", alt=300, vr=-700, callsign=None)),
+                    poll(0.5, landed), poll(1, target(callsign="NEXT3")))  # fmt: skip
+        assert [(m["kind"], m["callsign"]) for m in state["movements"]] == [
+            ("arrival", None)
+        ]
+
+    @pytest.mark.it("arrival limits reach 3.5 nm, still below 1,500 ft above field")
+    @pytest.mark.parametrize(
+        "change, found",
+        [({"lon_nm": -3.4}, True), ({"lon_nm": -3.6}, False), ({"lon_nm": -3.4, "alt": 1600}, False)],
+    )  # fmt: skip
+    def test_arrival_limits(self, change, found):
+        fix = target(**{"state": "air", "alt": 900, "vr": -700, **change})
+        state = run(poll(0, fix), poll(0.5), poll(1))
+        assert kinds(state) == ([("arrival", "inferred")] if found else [])
 
     @pytest.mark.it(
         "last seen low and descending, then absent for 2 polls, is an inferred arrival"
