@@ -632,10 +632,12 @@ def changi(board_dir: str, iata: str) -> dict:
     return merged(board_dir, read_one)
 
 
-# Actual-time types, measured in the dry runs against detections (S23); until
-# then the wider "type not stated" tolerances.
-SFO_AOD = {"departure": "dep_unknown", "arrival": "arr_unknown"}
-DFW_ACTUAL = {"departure": "dep_unknown", "arrival": "arr_unknown"}
+# Actual-time types, measured in the dry runs against detections (S23), fixed
+# 2026-12-23 before any KSFO or KDFW validation hour was compared.
+# KSFO 12-20 21Z: departures -0.2..+0.8 min (n 15), arrivals +0.3..+0.8 (n 16): runway times.
+# KDFW 12-20 20Z: departures +7.8..+24.8 min (n 17), arrivals -22.7..-7.7 (n 17): gate times.
+SFO_AOD = {"departure": "airborne", "arrival": "landed"}
+DFW_ACTUAL = {"departure": "offblock", "arrival": "onblock"}
 CHANGI_ARR_ACTUAL = "landed"  # dry run 2026-12-10 12:00 UTC: 8 arrivals, detection - board 0.2..1.1 min
 
 R4_ONLY = {"sfo", "dfw", "changi"}
