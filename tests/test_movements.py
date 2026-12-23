@@ -812,7 +812,9 @@ class TestEndpoint:
         mv.observe(fake_redis, "adsblol", "EGLL", poll(0.5, lhr_target("air", 300)))
         return fake_redis
 
-    @pytest.mark.it("returns movements newest first, watched windows and validation")
+    @pytest.mark.it(
+        "returns movements newest first and watched windows, with no validation claim"
+    )
     def test_available(self, client, watched):
         body = get_movements(client, "lhr", watched, at(1)).json()
         assert body["data_status"] == "available"
@@ -826,11 +828,7 @@ class TestEndpoint:
                 "ended_by": None,
             }
         ]
-        assert body["validation"] == {
-            "observed": "experimental",
-            "inferred": "experimental",
-            "airport": "experimental",
-        }
+        assert "validation" not in body  # D-018: no board validation, no claim
         assert body["source"]["name"] == "adsb.lol (ODbL 1.0)"
         assert "not an official departures board" in body["disclaimer"]
 
@@ -870,19 +868,6 @@ class TestEndpoint:
         broken.get.side_effect = __import__("redis").ConnectionError("down")
         body = get_movements(client, "LHR", broken, at(1)).json()
         assert body["unavailable_reason"] == "store_unavailable"
-
-    @pytest.mark.it("reports a validated airport from the P5 results")
-    def test_validation(self, client, watched):
-        with mock.patch.dict(
-            "app.api.movements.VALIDATION",
-            {"EGLL": {"observed": "validated", "airport": "validated"}},
-        ):
-            body = get_movements(client, "LHR", watched, at(1)).json()
-        assert body["validation"] == {
-            "observed": "validated",
-            "inferred": "experimental",
-            "airport": "validated",
-        }
 
     @pytest.mark.it("rejects bad and unknown codes")
     def test_codes(self, client, fake_redis):

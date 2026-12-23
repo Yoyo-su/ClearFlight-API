@@ -476,7 +476,7 @@ describe("live map: recent movements (CF-011)", () => {
     return screen.getByRole("table", { name: /Recent movements/ });
   }
 
-  it("lists detected movements newest first, labelled observed or inferred in text", async () => {
+  it("lists detected movements newest first, labelled observed or estimated in text", async () => {
     layers.movements = () => fixture("movements-rksi-mixed");
     await renderMap();
     await setOnScreen(true);
@@ -489,12 +489,12 @@ describe("live map: recent movements (CF-011)", () => {
     expect(rows[0]).toHaveTextContent("07:54 local (07:54 UTC)");
     expect(
       within(movementsTable()).getAllByText(
-        /Inferred \(the moment itself wasn.t seen\) · experimental/,
+        /^Estimated \(the moment itself wasn.t seen\)$/,
       ).length,
     ).toBe(12);
     expect(
       within(movementsTable()).getAllByText(
-        /Observed \(on the ground and in the air\) · experimental/,
+        /^Observed \(seen on the ground and in the air\)$/,
       ).length,
     ).toBe(1);
     expect(
@@ -502,14 +502,13 @@ describe("live map: recent movements (CF-011)", () => {
     ).toBeInTheDocument();
   });
 
-  it("says movements are experimental until checked against the board, and shows when it watched", async () => {
+  it("says the list isn't complete, claims no validation, and shows when it watched", async () => {
     layers.movements = () => fixture("movements-rksi-mixed");
     await renderMap();
     await setOnScreen(true);
     await settle();
-    expect(movementsTable()).toHaveAccessibleName(
-      /experimental: not yet checked against the airport's board/,
-    );
+    expect(movementsTable()).toHaveAccessibleName(/not a complete list/);
+    expect(within(section()).queryByText(/experimental|validated/i)).toBeNull();
     expect(
       within(section()).getByText(
         /Watched .*–.*\. Movements outside these times aren't known\./,
@@ -569,25 +568,11 @@ describe("live map: movements states and labels (CF-011)", () => {
     await settle();
   }
 
-  it("marks a method validated only where its own result passed", async () => {
-    await show(
-      variant({
-        validation: {
-          observed: "validated",
-          inferred: "experimental",
-          airport: "validated",
-        },
-      }),
-    );
-    expect(movementsTable()).not.toHaveAccessibleName(
-      /experimental: not yet checked/,
-    );
+  it("says only estimated movements are possible where the ground isn't seen", async () => {
+    await show(variant({ coverage_mode: "airborne_only" }));
     expect(
-      within(movementsTable()).getByText(/Observed .* · validated/),
+      within(section()).getByText(/Only estimated movements here/),
     ).toBeInTheDocument();
-    expect(
-      within(movementsTable()).getAllByText(/Inferred .* · experimental/),
-    ).toHaveLength(12);
   });
 
   it("says why each watched window ended", async () => {

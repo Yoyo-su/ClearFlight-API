@@ -10,18 +10,6 @@ DISCLAIMER = (
 )
 MAX_LISTED = 100  # V4
 
-# P5 results per airport (CF-011 §9), set from docs/validation/ once checked.
-# Until then every airport and method is "experimental".
-VALIDATION: dict[str, dict[str, str]] = {}
-
-
-def validation_for(code: str) -> dict:
-    known = VALIDATION.get(code, {})
-    return {
-        key: known.get(key, "experimental")
-        for key in ("observed", "inferred", "airport")
-    }
-
 
 def movements_query(code: str) -> dict:
     """Recent observed movements for an airport (CF-011 design r3 §5).
@@ -39,7 +27,6 @@ def movements_query(code: str) -> dict:
         "watched": [],
         "coverage_mode": "unknown",
         "coverage_reason": "not_enough_watching",
-        "validation": validation_for(airport.code),
         "disclaimer": DISCLAIMER,
     }
     try:
