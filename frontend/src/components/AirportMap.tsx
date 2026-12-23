@@ -480,7 +480,7 @@ const ENDED_BY: Record<string, string> = {
   state_lost: "lost state",
 };
 
-/** Recent departures and arrivals detected while this page was open (CF-011). */
+/** Recent departures and arrivals detected while this airport's live map was open (CF-011). */
 function MovementsList({
   data,
   failed,
@@ -522,8 +522,8 @@ function MovementsList({
     <div className="movements">
       <table className="map-table">
         <caption>
-          Recent movements (detected while this page was open; not a complete
-          list)
+          Recent movements (detected while this airport&apos;s live map was
+          open; not a complete list)
         </caption>
         <thead>
           <tr>

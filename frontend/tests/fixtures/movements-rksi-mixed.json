@@ -149,6 +149,6 @@
     "coverage_reason": null,
     "data_status": "available",
     "unavailable_reason": null,
-    "disclaimer": "Detected from volunteer receiver data while this page was open. May be incomplete; not an official departures board."
+    "disclaimer": "Detected from volunteer receiver data while this airport's live map was open. May be incomplete; not an official departures board."
   }
 }

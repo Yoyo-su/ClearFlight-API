@@ -569,10 +569,18 @@ describe("live map: movements states and labels (CF-011)", () => {
   }
 
   it("says only estimated movements are possible where the ground isn't seen", async () => {
-    await show(variant({ coverage_mode: "airborne_only" }));
+    const f = fixture("movements-rksi-mixed");
+    const body = f.body as { movements: { method: string }[] };
+    await show(
+      variant({
+        coverage_mode: "airborne_only",
+        movements: body.movements.filter((m) => m.method === "inferred"),
+      }),
+    );
     expect(
       within(section()).getByText(/Only estimated movements here/),
     ).toBeInTheDocument();
+    expect(within(movementsTable()).queryByText(/^Observed/)).toBeNull();
   });
 
   it("says why each watched window ended", async () => {

@@ -15,13 +15,12 @@
 ## 1. What the user gets
 On the airport page, below the live map, a **"Recent movements"** list:
 - **Rows:** departures and arrivals, newest first, each with its time (to the minute, local and UTC), callsign and kind.
-- **Labels:** each row is labelled **"observed"** (seen on the ground and in the air) or **"inferred"** (seen only in the air, low near the runway).
+- **Labels:** each row is labelled **"observed"** (seen on the ground and in the air) or **"estimated"** (`method: "inferred"`: seen only in the air, low near the runway, or across a gap). No validation or completeness claim (D-018).
 - **Coverage line:** for example "Watched 07:10–07:55 · gap 07:20–07:31 · inferred movements only at this airport". Movements during unwatched time aren't known.
 - **States:**
   - **no movements yet:** watching only began recently;
   - **can't detect here right now:** no recent receiver data near this airport, and coverage is unknown. We never claim an airport "isn't covered" from an absence of data;
-  - **experimental:** P5 isn't met yet at this airport.
-- **Disclaimer:** "Detected from volunteer receiver data while this page was open. May be incomplete; not an official departures board."
+- **Disclaimer:** "Detected from volunteer receiver data while this airport's live map was open. May be incomplete; not an official departures board."
 - **Flight numbers:** none. They come from CF-013.
 
 ## 2. Evidence (live adsb.lol probes, 30 s polls, 15 min each, 2026-11-15)
@@ -132,8 +131,6 @@ Every key has a TTL: movements, windows and polls 6 h, refreshed on write; aircr
   watched: [ { from, to, ended_by: null | "gap" | "provider_error" | "quota_exhausted" | "busy" | "unusable"
                                      | "store_error" | "detector_error" | "state_lost" } ],
   coverage_mode: "surface" | "airborne_only" | "unknown", coverage_reason: null | "not_enough_watching" | "no_low_traffic_seen" | "no_recent_data",
-  validation: { observed: "validated" | "experimental", inferred: "validated" | "experimental",
-                airport: "validated" | "experimental" },     // §9
   data_status: "available" | "unavailable", unavailable_reason: null | "not_watched" | "store_unavailable",
   disclaimer
 }

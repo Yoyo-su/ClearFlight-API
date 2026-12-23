@@ -5,7 +5,8 @@ from app.services import cache, movements, positions_service
 from app.services.positions_providers import ProviderDisabled
 
 DISCLAIMER = (
-    "Detected from volunteer receiver data while this page was open. May be "
+    "Detected from volunteer receiver data while this airport's live map was "
+    "open. May be "
     "incomplete; not an official departures board."
 )
 MAX_LISTED = 100  # V4
