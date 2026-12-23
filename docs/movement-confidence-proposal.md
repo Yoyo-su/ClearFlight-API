@@ -1,6 +1,6 @@
 # Proposal: movement confidence by coverage class (r4, approved 2026-11-16)
 
-**Status:** draft r4, 2026-11-16 (r4: a scoped critique of r3, 3 High + 1 Medium, all confirmed; §12). r2 was revised after a CORMORANT critique of r1 (Codex: 3 High, 2 Medium, all confirmed). r3 applies the owner's answers: principle adopted; no airport gets special status; 4 sample airports per class; identity rules with no curated data (§12). If approved, this amends D-014 and plan v1.1 §7 / §11 P5 (a plan v1.2 increment), and sets CF-012's eligibility rule.
+**Status:** **superseded by D-018 (2026-12-23):** movements are no longer validated against boards, so the coverage classes and sample airports below are not used. Kept as a record. Was: draft r4, 2026-11-16 (r4: a scoped critique of r3, 3 High + 1 Medium, all confirmed; §12). r2 was revised after a CORMORANT critique of r1 (Codex: 3 High, 2 Medium, all confirmed). r3 applies the owner's answers: principle adopted; no airport gets special status; 4 sample airports per class; identity rules with no curated data (§12). If approved, this amends D-014 and plan v1.1 §7 / §11 P5 (a plan v1.2 increment), and sets CF-012's eligibility rule.
 **Context:** CF-011 shipped with every airport labelled `experimental`, because P5 is defined per pilot airport against that airport's own board ([validation](validation/)). That can't scale to the 11,318 catalogue airports, and most of them publish no usable board.
 
 ## 1. Problem

@@ -157,6 +157,8 @@ Every key has a TTL: movements, windows and polls 6 h, refreshed on write; aircr
 - **Scope:** no movement is recorded for an unwatched airport.
 
 ## 9. P5 validation (exit criterion)
+**Superseded by D-018 (2026-12-23):** no board validation; observed movements are labelled observed, inferred ones estimated, with no completeness claim. The `validation` field changes accordingly in the CF-011 PR. The text below is kept as a record.
+
 - **Recording:** for each pilot airport (EGLL, KJFK, RJBB), during a **busy local hour**, a dev recorder polls exactly as the app does (30 s) and runs the detector. Recording in development counts as viewing.
 - **Ground truth:** the airport's **published departures and arrivals board** for that hour, captured by Claude (or pasted by the owner if the page can't be fetched; **[V5]**). It's saved as a dated document in `docs/validation/` with flight, scheduled time, status and **actual time and its type** (gate/off-block or runway/airborne, as the board states).
 

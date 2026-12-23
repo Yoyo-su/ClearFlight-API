@@ -17,6 +17,19 @@ Locked pilot decisions live in [development-plan.md §1](development-plan.md) an
 
 ## Entries
 
+### D-018: Movements are no longer validated against airport boards (2026-12-23)
+- **Decision:**
+  - **Observed movements** (the aircraft seen on the ground and in the air) are accepted as real without board checks. They are labelled observed, with no "validated" or "experimental" claim.
+  - **Inferred movements** (seen only in the air, or across a gap) are labelled **estimated**, with no validated accuracy figure.
+  - **The app makes no completeness claim** ("every movement", or a found percentage).
+  - Board captures, sample airports and P5′'s coverage classes stop. Detector changes are tested on the recordings already kept.
+- **Why:** board checks cost a recording schedule, board scrapers, a request budget and repeated host outages (2026-12-10 to 12-23). At KSFO and KDFW, 446 observed movements of flights the boards list gave no movement that didn't happen: the 14 that didn't match were all board timing (10 gate times more than 30 min after landing, 3 departures 2–3 h after the board's time, 1 number shared with another airline). All 34 observed movements of flights the boards don't list (business, private, cargo) had at least 2 ground and 2 airborne sightings, as the listed ones did ([KSFO and KDFW results](validation/2026-12-23-ksfo-kdfw-p5.md)). What the position data can't show is what was missed, and whether an inferred movement happened. Those are now not claimed rather than checked.
+- **Limits:** the evidence comes from 2 US airports with good coverage, over 6 hours. A different feed or a weak-coverage airport could behave differently. The pre-set test for this decision required false ≤2% among listed flights: KSFO had 2.0%, KDFW 3.7%, all explained as board timing.
+- **Open:** CF-012's eligibility ("class S or D applies", plan v1.2) no longer has a basis. It must be decided before CF-012's design.
+- **Alternatives considered:** keep P5′ (time and outages, and no sample airport has passed); count only flights a board could list (cheap, but still needs boards); check unmatched detections by hand (not repeatable).
+- **Source:** owner, 2026-12-23; plan v1.3 (§0b, §7, §11 P5″); supersedes P5′ and amends D-014
+- **Status:** accepted
+
 ### D-017: Wider limits for inferred movements, and late callsigns (2026-12-21)
 - **Decision:** At every airport: an inferred departure is first seen within 4 nm and below 3,000 ft above field (was 2 nm, 1,500 ft); an inferred arrival is last seen within 3.5 nm (was 2 nm), still below 1,500 ft; a departure recorded without a callsign takes the first one that aircraft sends within 5 min. The coverage mode keeps its 2 nm / 1,500 ft evidence gate.
 - **Why:** WSSS found only 21 of 84 departures; 60 of the 63 missed were in the data but first seen outside the limits. With the change its three hours reach 91% found. The limits were chosen on those hours, so WSSS is a calibration airport and this isn't a validation.
