@@ -15,13 +15,12 @@
 ## 1. What the user gets
 On the airport page, below the live map, a **"Recent movements"** list:
 - **Rows:** departures and arrivals, newest first, each with its time (to the minute, local and UTC), callsign and kind.
-- **Labels:** each row is labelled **"observed"** (seen on the ground and in the air) or **"inferred"** (seen only in the air, low near the runway).
+- **Labels:** each row is labelled **"observed"** (seen on the ground and in the air) or **"estimated"** (`method: "inferred"`: seen only in the air, low near the runway, or across a gap). No validation or completeness claim (D-018).
 - **Coverage line:** for example "Watched 07:10–07:55 · gap 07:20–07:31 · inferred movements only at this airport". Movements during unwatched time aren't known.
 - **States:**
   - **no movements yet:** watching only began recently;
   - **can't detect here right now:** no recent receiver data near this airport, and coverage is unknown. We never claim an airport "isn't covered" from an absence of data;
-  - **experimental:** P5 isn't met yet at this airport.
-- **Disclaimer:** "Detected from volunteer receiver data while this page was open. May be incomplete; not an official departures board."
+- **Disclaimer:** "Detected from volunteer receiver data while this airport's live map was open. May be incomplete; not an official departures board."
 - **Flight numbers:** none. They come from CF-013.
 
 ## 2. Evidence (live adsb.lol probes, 30 s polls, 15 min each, 2026-11-15)
@@ -64,10 +63,12 @@ On the airport page, below the live map, a **"Recent movements"** list:
 
 **Inferred movements** (fallback when there's no ground fix; **[V1]**, **[V3]**):
 - **Inferred departure:** the aircraft is **first seen airborne** at a usable poll that isn't the first of a watched window. That fix is:
-  - **low:** below 1,500 ft above field elevation;
-  - **close:** within 2 nm of the attributed airport's reference point;
+  - **low:** below 3,000 ft above field elevation (D-017; was 1,500 ft);
+  - **close:** within 4 nm of the attributed airport's reference point (D-017; was 2 nm);
   - **climbing:** above +200 fpm.
-- **Inferred arrival:** the aircraft is **last seen airborne** low, close and **descending** (below −200 fpm), and is **absent from the next 2 consecutive usable polls in the same window**.
+- **Late callsign (D-017):** a departure recorded without a callsign takes the first one the same aircraft sends within 5 min. A callsign is never replaced, or taken from a fix on the ground or after one.
+- **Go-around (D-017):** after an inferred arrival is withdrawn, being first seen climbing gives no departure for 10 min, even across a window break. A ground fix followed by an airborne one still does.
+- **Inferred arrival:** the aircraft is **last seen airborne** below 1,500 ft above field elevation, within 3.5 nm (D-017; was 2 nm) and **descending** (below −200 fpm), and is **absent from the next 2 consecutive usable polls in the same window**.
 - **Never inferred:**
   - at window edges;
   - when the aircraft has an observed transition within 10 min;
@@ -130,8 +131,6 @@ Every key has a TTL: movements, windows and polls 6 h, refreshed on write; aircr
   watched: [ { from, to, ended_by: null | "gap" | "provider_error" | "quota_exhausted" | "busy" | "unusable"
                                      | "store_error" | "detector_error" | "state_lost" } ],
   coverage_mode: "surface" | "airborne_only" | "unknown", coverage_reason: null | "not_enough_watching" | "no_low_traffic_seen" | "no_recent_data",
-  validation: { observed: "validated" | "experimental", inferred: "validated" | "experimental",
-                airport: "validated" | "experimental" },     // §9
   data_status: "available" | "unavailable", unavailable_reason: null | "not_watched" | "store_unavailable",
   disclaimer
 }
@@ -155,6 +154,8 @@ Every key has a TTL: movements, windows and polls 6 h, refreshed on write; aircr
 - **Scope:** no movement is recorded for an unwatched airport.
 
 ## 9. P5 validation (exit criterion)
+**Superseded by D-018 (2026-12-23):** no board validation; observed movements are labelled observed, inferred ones estimated, with no completeness claim. The `validation` field changes accordingly in the CF-011 PR. The text below is kept as a record.
+
 - **Recording:** for each pilot airport (EGLL, KJFK, RJBB), during a **busy local hour**, a dev recorder polls exactly as the app does (30 s) and runs the detector. Recording in development counts as viewing.
 - **Ground truth:** the airport's **published departures and arrivals board** for that hour, captured by Claude (or pasted by the owner if the page can't be fetched; **[V5]**). It's saved as a dated document in `docs/validation/` with flight, scheduled time, status and **actual time and its type** (gate/off-block or runway/airborne, as the board states).
 
@@ -197,7 +198,7 @@ Every key has a TTL: movements, windows and polls 6 h, refreshed on write; aircr
 |---|---|---|
 | V1 | Detection types | **Observed plus inferred**, always labelled; inferred only where no ground fix exists (needed for airports like WSSS and parts of RKSI) |
 | V2 | Attribution | **Nearest catalogue airport within 4 nm; dropped if ambiguous** (second-nearest within 1 nm) |
-| V3 | Inferred guards | **Below 1,500 ft above field, within 2 nm, climbing or descending above 200 fpm; arrivals confirmed after 2 absent polls; withdrawn on reappearance within 10 min** |
+| V3 | Inferred guards (limits amended by D-017) | **Departures below 3,000 ft above field, within 4 nm; arrivals below 1,500 ft, within 3.5 nm; climbing or descending above 200 fpm; arrivals confirmed after 2 absent polls; withdrawn on reappearance within 10 min** |
 | V4 | Retention and list | **6 h store; the list shows the newest 100** |
 | V5 | P5 board capture | **Claude captures each airport's public board during the recorded hour** (fetching the page, or the owner pastes it if the page can't be fetched) and writes the comparison; the owner reviews the result |
 | V6 | Helicopters | **Excluded** (they use pads, not runways; they would create false movements) |

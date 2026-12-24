@@ -1,17 +1,20 @@
 # Current milestone: CF-011 Observed movements
 
-**Status:** Implementing on `feat/cf-011-observed-movements` (design r3 approved 2026-11-15, D-014); CF-010 merged (PR #26)
-**Source of truth:** [docs/development-plan.md](development-plan.md) v1.1 (§5 CF-011, §7, §8); decisions D-012, D-013, D-014
-**Last updated:** 2026-11-15
+**Status:** CF-011 merged (PR #27, every airport experimental). Follow-up on `feat/p5-sample-probes`: P5′ validation tooling and results, limits D-017, validation closed by D-018, observed/estimated labels. Design r3 approved 2026-11-15 (D-014).
+**Source of truth:** [docs/development-plan.md](development-plan.md) v1.3 (§0b, §5 CF-011, §7, §8); decisions D-012 to D-018
+**Last updated:** 2026-12-23
 
 ## Goal
-Recent departures and arrivals on the airport map, detected from live positions while the page is open, labelled observed or inferred, honest about what was watched and validated against airport boards before being called validated.
+Recent departures and arrivals on the airport map, detected from live positions while the page is open, labelled observed or estimated, and honest about what was watched. No completeness claim (D-018).
 
 ## Next task
-- **Done:** field elevation in the catalogue; detector, store and positions hook (recorded-track fixtures, 10-mutant sweep); `GET /v1/airports/{code}/movements`; the "Recent movements" list in the map section (unit, contract, e2e with axe).
-- **P5 (open exit criterion; every airport `experimental`):** fresh hours under the adopted identity rule (design §9). EGLL 2026-11-15 16:00 UTC: found 88.0%, false 1.5%, not validated (7 of 9 misses at provider timeouts). KJFK: not assessed (no arrivals board for the hour, recording too short for gate times, regional-operator callsigns). RJBB 2026-11-16 09:00 JST: found 77.4%, false 24.2%, not validated (take-off dropouts, timeouts, cargo not on the board). Details in `docs/validation/`.
-- **After P5 (owner, 2026-11-16):** inferred movements across up to 120 s of missed polls (design §3). Fresh P5 hours under the current rules are a follow-up, with JFK's three fixes and Kansai's board pasted by the owner.
-- **Remaining:** Codex review of the gap rule; PR with every airport experimental.
+- **Done:** field elevation in the catalogue; detector, store and positions hook; `GET /v1/airports/{code}/movements`; the "Recent movements" list; the 120 s gap rule; the D-017 limits and late callsigns.
+- **Validation closed (D-018, 2026-12-23):** board checks at WSSS, KSFO and KDFW (`docs/validation/`) found no observed movement that didn't happen, so movements are no longer validated against boards.
+- **Remaining:**
+  - done 2026-12-23: the `validation` field is gone; labels are observed and estimated (API, UI, fixtures);
+  - optional: a proposal for the 2–8 min ground-to-air gap (most KSFO and KDFW misses), tested on the kept recordings;
+  - the follow-up PR.
+- **Open before CF-012:** its eligibility rule (plan v1.3 §0b).
 
 ## Previous: CF-010 Airport map (merged, PR #26)
 - **Reviews:**
@@ -27,7 +30,7 @@ Recent departures and arrivals on the airport map, detected from live positions 
   - contract fixtures;
   - unit tests, and e2e tests with axe (desktop and mobile), including request counting while hidden and the real WebGL canvas.
 
-## Phase 2 order (plan v1.1)
+## Phase 2 order (plan v1.3)
 CF-008 forecast → CF-009 positions → CF-010 map → CF-011 movements → CF-012 disruption signals → CF-013 flight lookup. Then CF-006 public deployment (with the data-licence gate) and CF-007 validation.
 
 ## Completed since CF-005

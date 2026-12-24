@@ -1,6 +1,6 @@
 # Proposal: movement confidence by coverage class (r4, approved 2026-11-16)
 
-**Status:** draft r4, 2026-11-16 (r4: a scoped critique of r3, 3 High + 1 Medium, all confirmed; §12). r2 was revised after a CORMORANT critique of r1 (Codex: 3 High, 2 Medium, all confirmed). r3 applies the owner's answers: principle adopted; no airport gets special status; 4 sample airports per class; identity rules with no curated data (§12). If approved, this amends D-014 and plan v1.1 §7 / §11 P5 (a plan v1.2 increment), and sets CF-012's eligibility rule.
+**Status:** **superseded by D-018 (2026-12-23):** movements are no longer validated against boards, so the coverage classes and sample airports below are not used. Kept as a record. Was: draft r4, 2026-11-16 (r4: a scoped critique of r3, 3 High + 1 Medium, all confirmed; §12). r2 was revised after a CORMORANT critique of r1 (Codex: 3 High, 2 Medium, all confirmed). r3 applies the owner's answers: principle adopted; no airport gets special status; 4 sample airports per class; identity rules with no curated data (§12). If approved, this amends D-014 and plan v1.1 §7 / §11 P5 (a plan v1.2 increment), and sets CF-012's eligibility rule.
 **Context:** CF-011 shipped with every airport labelled `experimental`, because P5 is defined per pilot airport against that airport's own board ([validation](validation/)). That can't scale to the 11,318 catalogue airports, and most of them publish no usable board.
 
 ## 1. Problem
@@ -56,7 +56,7 @@ The 15-minute RKSI and WSSS figures are short probes, indicative only.
 - **neighbour ambiguity** is shown when relevant ("movements near Northolt are left out").
 
 ## 5. Validation of a class
-- **Samples (owner, 2026-11-16):** **4 airports per class**, at least 3 busy hours each on different days. A sample airport must meet **objective criteria**, all checked automatically before it's chosen:
+- **Samples (owner, 2026-11-16):** **4 airports per class**, at least 3 busy hours each on at least 2 different local days (owner, 2026-12-10; was "each on different days"). Two hours on one day may be adjacent. A sample airport must meet **objective criteria**, all checked automatically before it's chosen:
   1. a board source that can be captured automatically and passed a dry run (identity, access, time type, coverage; SHRIKE S23);
   2. **identity coverage:** at least 80% of its detected movements carry a plain flight-number callsign (3 letters + digits). Measured: KJFK 92%, RJBB 97%, EGLL 41% (BA and Shuttle fly ATC callsigns such as `BAW35LF`, `SHT6Q`), so EGLL can't be a sample;
   3. its coverage measures (§3) place it in the class.
@@ -70,6 +70,7 @@ The 15-minute RKSI and WSSS figures are short probes, indicative only.
   - **Order:** rule 1 runs first over all detections, one-to-one, closest time first (several numbered candidates resolve to the closest). Rule 2 then runs on what remains, so its "exactly one" counts only board flights rule 1 left unmatched.
   - **Unidentified detections are bounded, not hidden:** each sample reports **false** (unmatched ÷ identified) and **worst-case false** ((unmatched + unidentified) ÷ all detections). The sample passes only if **false ≤5% and worst-case false ≤10%** (owner, 2026-11-16): at most 5 points of the list can go unchecked. Measured: the KJFK hour had 5 of 61 unidentified (8%), since its board lists no aircraft types; the RJBB hour had 1 of 34.
   - **Coincidence check, measured per sample:** both rules run again with the detections shifted by 3 hours, against the same board. Any match there is coincidental. The coincidental-match rate must be at most 1% of detections, or the sample fails. This measures unique-but-wrong matches, which uniqueness alone can't.
+    - **Flights the board never shows moving** (owner, 2026-12-20, D-016): such a flight may have moved at any time it could have, so every shifted detection whose match could depend on it, directly or through other rows and detections, counts as coincidental. Before, one such flight made the check unmeasurable, which no SFO or DFW hour could avoid. The board must still cover the whole shifted range.
 - **Time tolerances:** per source by its time type (runway ±5 min; gate times wider; recording to the hour's end plus 45 min for gate-time boards), fixed per source before recording.
 - **Pass:** every sample airport meets P5 on its combined hours: ≥90% found, false ≤5%, and worst-case false ≤10% (above). Each method (observed, inferred) is also assessed per class, so its own label can be inherited (§9).
 - **Callsign mix is a class bound (r4, critique finding 2).** The share of plain flight-number callsigns is one of the class measures (§3). An airport inherits only if its share is within the range its class's samples covered. Airports dominated by ATC callsigns (EGLL, 41%) are therefore **U**: the validation hasn't tested traffic like theirs. Whether to lift this, and how, is owner decision 5.

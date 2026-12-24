@@ -274,12 +274,6 @@ class WatchedWindow(BaseModel):
     )
 
 
-class MovementValidation(BaseModel):
-    observed: Literal["validated", "experimental"]
-    inferred: Literal["validated", "experimental"]
-    airport: Literal["validated", "experimental"]  # the P5 gate (combined, P5-a)
-
-
 class MovementsResponse(BaseModel):
     airport: ConditionsAirport
     source: AircraftSource | None
@@ -289,7 +283,6 @@ class MovementsResponse(BaseModel):
     coverage_reason: (
         Literal["not_enough_watching", "no_low_traffic_seen", "no_recent_data"] | None
     )
-    validation: MovementValidation
     data_status: Literal["available", "unavailable"]
     unavailable_reason: Literal["not_watched", "store_unavailable"] | None
     disclaimer: str

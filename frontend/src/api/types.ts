@@ -318,7 +318,6 @@ export const RadarResponseSchema = refine(
 );
 
 // CF-011 observed movements (docs/cf-011-design.md §5).
-const ValidationWordSchema = literal("validated", "experimental");
 export const MovementSchema = obj({
   kind: literal("departure", "arrival"),
   method: literal("observed", "inferred"),
@@ -362,11 +361,6 @@ export const MovementsResponseSchema = obj({
   coverage_reason: nullable(
     literal("not_enough_watching", "no_low_traffic_seen", "no_recent_data"),
   ),
-  validation: obj({
-    observed: ValidationWordSchema,
-    inferred: ValidationWordSchema,
-    airport: ValidationWordSchema,
-  }),
   data_status: literal("available", "unavailable"),
   unavailable_reason: nullable(literal("not_watched", "store_unavailable")),
   disclaimer: str,

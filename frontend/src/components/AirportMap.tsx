@@ -480,7 +480,7 @@ const ENDED_BY: Record<string, string> = {
   state_lost: "lost state",
 };
 
-/** Recent departures and arrivals detected while this page was open (CF-011). */
+/** Recent departures and arrivals detected while this airport's live map was open (CF-011). */
 function MovementsList({
   data,
   failed,
@@ -514,18 +514,16 @@ function MovementsList({
   let modeText = "";
   if (data?.coverage_mode === "airborne_only")
     modeText =
-      " Only inferred movements here: receivers don't see aircraft on the ground.";
+      " Only estimated movements here: receivers don't see aircraft on the ground.";
   else if (data?.coverage_mode === "surface")
     modeText = " Receivers see aircraft on the ground here.";
-  const experimental = data && data.validation.airport === "experimental";
 
   return (
     <div className="movements">
       <table className="map-table">
         <caption>
-          Recent movements (detected while this page was open)
-          {experimental &&
-            " · experimental: not yet checked against the airport's board"}
+          Recent movements (detected while this airport&apos;s live map was
+          open; not a complete list)
         </caption>
         <thead>
           <tr>
@@ -550,11 +548,8 @@ function MovementsList({
                 </th>
                 <td>
                   {m.method === "observed"
-                    ? "Observed (on the ground and in the air)"
-                    : "Inferred (the moment itself wasn't seen)"}
-                  {data && data.validation[m.method] === "validated"
-                    ? " · validated"
-                    : " · experimental"}
+                    ? "Observed (seen on the ground and in the air)"
+                    : "Estimated (the moment itself wasn't seen)"}
                 </td>
               </tr>
             ))

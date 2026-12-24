@@ -17,6 +17,33 @@ Locked pilot decisions live in [development-plan.md §1](development-plan.md) an
 
 ## Entries
 
+### D-018: Movements are no longer validated against airport boards (2026-12-23)
+- **Decision:**
+  - **Observed movements** (the aircraft seen on the ground and in the air) are accepted as real without board checks. They are labelled observed, with no "validated" or "experimental" claim.
+  - **Inferred movements** (seen only in the air, or across a gap) are labelled **estimated**, with no validated accuracy figure.
+  - **The app makes no completeness claim** ("every movement", or a found percentage).
+  - Board captures, sample airports and P5′'s coverage classes stop. Detector changes are tested on the recordings already kept.
+- **Why:** board checks cost a recording schedule, board scrapers, a request budget and repeated host outages (2026-12-10 to 12-23). At KSFO and KDFW, 446 observed movements of flights the boards list gave no movement that didn't happen: the 14 that didn't match were all board timing (10 gate times more than 30 min after landing, 3 departures 2–3 h after the board's time, 1 number shared with another airline). All 34 observed movements of flights the boards don't list (business, private, cargo) had at least 2 ground and 2 airborne sightings, as the listed ones did ([KSFO and KDFW results](validation/2026-12-23-ksfo-kdfw-p5.md)). What the position data can't show is what was missed, and whether an inferred movement happened. Those are now not claimed rather than checked.
+- **Limits:** the evidence comes from 2 US airports with good coverage, over 6 hours. A different feed or a weak-coverage airport could behave differently. The pre-set test for this decision required false ≤2% among listed flights: KSFO had 2.0%, KDFW 3.7%, all explained as board timing.
+- **Open:** CF-012's eligibility ("class S or D applies", plan v1.2) no longer has a basis. It must be decided before CF-012's design.
+- **Alternatives considered:** keep P5′ (time and outages, and no sample airport has passed); count only flights a board could list (cheap, but still needs boards); check unmatched detections by hand (not repeatable).
+- **Source:** owner, 2026-12-23; plan v1.3 (§0b, §7, §11 P5″); supersedes P5′ and amends D-014
+- **Status:** accepted
+
+### D-017: Wider limits for inferred movements, and late callsigns (2026-12-21)
+- **Decision:** At every airport: an inferred departure is first seen within 4 nm and below 3,000 ft above field (was 2 nm, 1,500 ft); an inferred arrival is last seen within 3.5 nm (was 2 nm), still below 1,500 ft; a departure recorded without a callsign takes the first one that aircraft sends within 5 min. The coverage mode keeps its 2 nm / 1,500 ft evidence gate.
+- **Why:** WSSS found only 21 of 84 departures; 60 of the 63 missed were in the data but first seen outside the limits. With the change its three hours reach 91% found. The limits were chosen on those hours, so WSSS is a calibration airport and this isn't a validation.
+- **Alternatives considered:** departure limits only (84% found); 5–6 nm (one more departure); requiring the aircraft to be heading away from the airport (removed real departures at KJFK).
+- **Source:** owner, 2026-12-21, before any KSFO or KDFW validation hour was compared; [proposal and evidence](inferred-movement-limits-proposal.md); amends D-014
+- **Status:** accepted
+
+### D-016: P5′ chance-match check bounds unresolved flights instead of failing on them (2026-12-20)
+- **Decision:** In the ±3 h coincidence check, a listed flight without an actual time no longer makes a direction unmeasurable. Every shifted detection whose match could depend on when that flight moved (linked by flight number or aircraft type, directly or through other rows and detections) counts as coincidental. The 1% limit, the board-coverage requirement and the tolerances are unchanged.
+- **Why:** SFO drops flights about 4 h after their scheduled time, and DFW drops the day's flights at local midnight. Long-delayed flights therefore never get an actual time (DFW 2026-12-19: 31 still unresolved in the last capture; SFO 2026-12-19 08–11 UTC: 2 of 68), and under the old rule any one of them failed the hour. The new count is an upper bound on coincidental matches, so it still assumes the worst.
+- **Alternatives considered:** keeping the rule (of these three boards, probably only Changi could be validated); ignoring unresolved flights (would hide possible matches).
+- **Source:** owner, 2026-12-20, before any SFO, DFW or Changi validation hour was compared; [proposal §5](movement-confidence-proposal.md); `scripts/p5_compare.py`
+- **Status:** accepted
+
 ### D-015: adsb.lol API key, quota cooldown, one key per deployment (2026-12-02)
 - **Decision:**
   - An optional `ADSBLOL_API_KEY` is sent only as `x-api-key`. A 429 becomes `quota_exhausted` / `daily_budget`, and starts a shared cooldown until the reset, scoped per key by a one-way fingerprint.

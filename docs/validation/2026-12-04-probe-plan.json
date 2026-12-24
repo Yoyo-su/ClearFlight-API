@@ -1,0 +1,91 @@
+{
+ "budget_per_utc_day": 900,
+ "batch_max": 3,
+ "start_offset_min": 15,
+ "already_used": {
+  "2026-12-04": 210
+ },
+ "airports": [
+  {
+   "code": "ENGM",
+   "busy_utc_hours": [
+    16,
+    7,
+    19,
+    14
+   ],
+   "why": "Oslo, Avinor: 60 and 55 flights/hour"
+  },
+  {
+   "code": "VHHH",
+   "busy_utc_hours": [
+    11,
+    0,
+    9,
+    10
+   ],
+   "why": "Hong Kong board: peaks ~19:00 and ~08:00 local"
+  },
+  {
+   "code": "KJFK",
+   "busy_utc_hours": [
+    22,
+    13,
+    23,
+    0
+   ],
+   "why": "JFK banks ~17:00 and ~08:00 local"
+  },
+  {
+   "code": "ENBR",
+   "busy_utc_hours": [
+    9,
+    18,
+    12,
+    16
+   ],
+   "why": "Bergen, Avinor: 20 and 18/hour"
+  },
+  {
+   "code": "ENVA",
+   "busy_utc_hours": [
+    16,
+    7,
+    14,
+    17
+   ],
+   "why": "Trondheim, Avinor: 14 and 12/hour"
+  },
+  {
+   "code": "ENZV",
+   "busy_utc_hours": [
+    13,
+    17,
+    8,
+    15
+   ],
+   "why": "Stavanger, Avinor: 12 and 12/hour"
+  },
+  {
+   "code": "ENTC",
+   "busy_utc_hours": [
+    16,
+    15,
+    13,
+    9
+   ],
+   "why": "Tromso, Avinor: 17 and 14/hour"
+  },
+  {
+   "code": "ENBO",
+   "busy_utc_hours": [
+    18,
+    9,
+    16,
+    13
+   ],
+   "why": "Bodo, Avinor: 18 and 13/hour"
+  }
+ ],
+ "note": "2026-12-04: owner raised the budget to 900/day after the ad-hoc key; 3rd/4th busiest hours added (Avinor per-hour counts; HKG/JFK boards)"
+}

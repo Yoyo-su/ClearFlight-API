@@ -1,6 +1,6 @@
-# ClearFlight — Development Plan v1.2
+# ClearFlight — Development Plan v1.3
 
-**Status:** **v1.2 approved by the owner 2026-11-16** (movement validation by coverage class, §0a, P5′). v1.1 was approved 2026-11-09 (r3 with decisions P1–P6, §11; revised after the Codex design critique of r2, §13).
+**Status:** **v1.3 approved by the owner 2026-12-23** (no board validation of movements, §0b, P5″, D-018). v1.2 was approved 2026-11-16 (movement validation by coverage class, §0a, P5′). v1.1 was approved 2026-11-09 (r3 with decisions P1–P6, §11; revised after the Codex design critique of r2, §13).
 **Date:** 8 November 2026 (v1.0: 18 October 2026, in git history up to `d379dd6`)
 **Repository:** https://github.com/Yoyo-su/ClearFlight-API
 **Product name:** ClearFlight ("Airport weather, explained")
@@ -20,6 +20,14 @@
 | Roadmap | CF-001–CF-007 | CF-001–CF-005 done; cleanup done (PRs #20–#22); **Phase 2: CF-008–CF-013** (forecast first); then CF-006, CF-007 only after all of Phase 2 (§5) |
 
 Phase 1 (CF-001 to CF-005) is complete and merged. Its scope, contract and decisions stay as recorded in D-001 to D-009 and `docs/API.md`.
+
+## 0b. Changes in v1.3 (2026-12-23)
+| Area | v1.2 | v1.3 |
+|---|---|---|
+| Movement validation | P5′: sample airports per coverage class, checked against their boards | **No board validation** (D-018): observed movements are accepted as real; inferred ones are labelled estimated; no completeness claim |
+| CF-012 eligibility | class S or D applies, plus the current-window gates | **open:** to be decided before CF-012's design |
+
+Why: board checks cost far more than they returned (D-018), and at KSFO and KDFW they found no observed movement that didn't happen.
 
 ## 0a. Changes in v1.2 (2026-11-16)
 | Area | v1.1 | v1.2 |
@@ -187,7 +195,7 @@ Each milestone follows the Phase 1 workflow: its own design or plan; a CORMORANT
 
 ## 7. Acceptance gates (additions to v1.0 §7)
 - **Map:** aircraft near each pilot airport render on desktop and mobile; source, age and attribution are visible; no requests from background tabs.
-- **Movements (v1.2, P5′):** detection is validated **per coverage class** at 4 sample airports per class (2 calibration, 2 held out), at least 3 busy hours each, against each sample's published board captured automatically. Pass: at least 90% found, at most 5% false on identified detections, and at most 10% worst-case false (unidentified counted as false); a coincidental-match rate of at most 1%. An airport shows its class's figures only while its own measured coverage (including callsign mix and conversion measures) fits the class and is current; otherwise its movements are "experimental" with no traffic-rate signal. Details: [proposal r4](movement-confidence-proposal.md).
+- **Movements (v1.3, P5″, D-018):** observed movements are shown as observed and inferred ones as estimated; the app claims neither a found rate nor completeness. Detection changes are tested on recorded tracks. *Superseded v1.2 text:* detection is validated **per coverage class** at 4 sample airports per class (2 calibration, 2 held out), at least 3 busy hours each, against each sample's published board captured automatically. Pass: at least 90% found, at most 5% false on identified detections, and at most 10% worst-case false (unidentified counted as false); a coincidental-match rate of at most 1%. An airport shows its class's figures only while its own measured coverage (including callsign mix and conversion measures) fits the class and is current; otherwise its movements are "experimental" with no traffic-rate signal. Details: [proposal r4](movement-confidence-proposal.md).
 - **Forecasts:** forecast periods are labelled as forecast; the observed and forecast indices are visually distinct.
 - **Disruption signals:** they never use "delay prediction" or safety wording; they show their basis; an unknown baseline gives "unknown".
 - **Flight lookup:** quota exhaustion degrades to a clear state; delays are labelled partial.
@@ -241,12 +249,13 @@ Revisit after Phase 2 and, ideally, traveller feedback:
 - **Free data only** for Phase 2; complete per-flight delays are not possible on free data, so they're best-effort and labelled partial.
 
 - **P5 (2026-11-09):** movement detection must find at least 90% of movements with at most 5% false at a busy hour per pilot airport; otherwise "experimental" and no traffic-rate signal (§7). **Superseded by P5′ (2026-11-16).**
-- **P5′ (2026-11-16):** P5's thresholds apply per coverage class, not per pilot airport (§0a, §7). No airport has special status; ATC-callsign-dominated airports stay unknown until a test shows callsign format doesn't change accuracy; the worst-case false cap is 10%.
+- **P5′ (2026-11-16):** P5's thresholds apply per coverage class, not per pilot airport (§0a, §7). No airport has special status; ATC-callsign-dominated airports stay unknown until a test shows callsign format doesn't change accuracy; the worst-case false cap is 10%. **Superseded by P5″ (2026-12-23).**
+- **P5″ (2026-12-23):** no board validation of movements (D-018). Observed movements are accepted as real, inferred ones are labelled estimated, and no completeness is claimed. CF-012's eligibility is reopened.
 - **P6 (2026-11-09):** no background collection; positions are polled only while viewed, so traffic-rate signals are often `unknown` (§3).
 - Still to decide later: map tiles (RQ-003, in CF-010) and an adsb.lol key (before CF-006).
 
 ## 12. Change policy
-Scope or acceptance-criteria changes need a documented version increment (v1.2 for the next substantive change). New features found during building go to a prioritised backlog, not straight into scope.
+Scope or acceptance-criteria changes need a documented version increment (v1.4 for the next substantive change). New features found during building go to a prioritised backlog, not straight into scope.
 
 ## 13. Design critique (CORMORANT, r2 → r3)
 Codex critique of the frozen r2 (2026-11-08): 4 High and 1 Medium, all confirmed, none refuted.

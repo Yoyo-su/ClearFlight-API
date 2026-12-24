@@ -5,22 +5,11 @@ from app.services import cache, movements, positions_service
 from app.services.positions_providers import ProviderDisabled
 
 DISCLAIMER = (
-    "Detected from volunteer receiver data while this page was open. May be "
+    "Detected from volunteer receiver data while this airport's live map was "
+    "open. May be "
     "incomplete; not an official departures board."
 )
 MAX_LISTED = 100  # V4
-
-# P5 results per airport (CF-011 §9), set from docs/validation/ once checked.
-# Until then every airport and method is "experimental".
-VALIDATION: dict[str, dict[str, str]] = {}
-
-
-def validation_for(code: str) -> dict:
-    known = VALIDATION.get(code, {})
-    return {
-        key: known.get(key, "experimental")
-        for key in ("observed", "inferred", "airport")
-    }
 
 
 def movements_query(code: str) -> dict:
@@ -39,7 +28,6 @@ def movements_query(code: str) -> dict:
         "watched": [],
         "coverage_mode": "unknown",
         "coverage_reason": "not_enough_watching",
-        "validation": validation_for(airport.code),
         "disclaimer": DISCLAIMER,
     }
     try:

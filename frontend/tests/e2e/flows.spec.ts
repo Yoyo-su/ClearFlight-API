@@ -322,7 +322,7 @@ test("the live map loads on scroll, lists the same data and is accessible (CF-01
   const movements = page.getByRole("table", { name: /Recent movements/ });
   await expect(movements.getByRole("row")).toHaveCount(14);
   await expect(movements).toContainText(
-    "Inferred (the moment itself wasn't seen)",
+    "Estimated (the moment itself wasn't seen)",
   );
   await expectAccessible(page);
   await expectNoHorizontalScroll(page);
