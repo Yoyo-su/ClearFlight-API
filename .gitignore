@@ -16,6 +16,7 @@ tests/testfiles/*
 !tests/testfiles/opensky/
 !tests/testfiles/adsblol/
 !tests/testfiles/movements/
+!tests/testfiles/faa/
 htmlcov
 
 # Local-only AI agent instructions
