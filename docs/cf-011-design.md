@@ -72,7 +72,7 @@ On the airport page, below the live map, a **"Recent movements"** list:
 - **Never inferred:**
   - at window edges;
   - when the aircraft has an observed transition within 10 min;
-  - when it reappears airborne within 10 min (a recorded inferred arrival is then withdrawn).
+  - when it reappears airborne within 10 min without a ground fix since (a recorded inferred arrival is then withdrawn, and the same fix can't be a first-seen departure).
 - **Field elevation:** OurAirports `elevation_ft` (§6). Without an elevation, there's no inferred movement at that airport.
 
 **Attribution** (**[V2]**):
@@ -80,7 +80,7 @@ On the airport page, below the live map, a **"Recent movements"** list:
 - If the second-nearest is within **1 nm** of the nearest's distance, the movement is **dropped as ambiguous**.
 - Movements attributed to an airport other than the one being viewed are discarded.
 
-**De-duplication:** at most one departure and one arrival per aircraft per 10 min per airport. **Time:** the window between the two polls; the list shows the later one to the minute, and the API returns both.
+**De-duplication:** at most one departure and one arrival per aircraft per 10 min per airport. **Time:** the window between the two polls; the list shows the later one to the minute, or the whole range for an inferred movement spanning over 2 min (D-019), and the API returns both.
 
 ## 4. Coverage
 **Watched windows:**

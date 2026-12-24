@@ -277,7 +277,9 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
 
         # A reappearance within 10 min withdraws an inferred arrival (go-around, coverage drop).
         if status == "airborne":
-            withdraw_reappeared(state, target.id, t)
+            withdrawn = withdraw_reappeared(state, target.id, t)
+        else:
+            withdrawn = False
         state["pending"].pop(target.id, None)
 
         if consecutive and prev["state"] == "ground" and status == "airborne":
@@ -339,6 +341,7 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
             and (fix["vr"] or 0) > INFER_RATE_FPM
             and low_and_close(fix, ctx, DEPARTURE_NM, DEPARTURE_AGL_FT)
             and not recently_observed(state, target.id, t)
+            and not withdrawn  # a go-around, even if the aircraft was forgotten
         ):
             add_movement(
                 state,
@@ -410,7 +413,9 @@ def seen_on_ground_since(state: dict, target_id: str, when: str) -> bool:
     return ground is not None and parse(ground) >= parse(when)
 
 
-def withdraw_reappeared(state: dict, target_id: str, t: datetime) -> None:
+def withdraw_reappeared(state: dict, target_id: str, t: datetime) -> bool:
+    """Withdraw a recent inferred arrival without ground evidence; True if one was."""
+    withdrawn = False
     for m in list(state["movements"]):
         if (
             m["id"] == target_id
@@ -421,6 +426,8 @@ def withdraw_reappeared(state: dict, target_id: str, t: datetime) -> None:
         ):
             state["movements"].remove(m)
             state["recent"].get(target_id, {}).pop("arrival", None)
+            withdrawn = True
+    return withdrawn
 
 
 def trim(state: dict, now: datetime) -> None:

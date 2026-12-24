@@ -337,6 +337,25 @@ class TestObserved:
             poll(3.5, target(state="air", alt=300, vr=1500, lon_nm=0.5)),
         )
         assert kinds(state) == [("arrival", "inferred"), ("departure", "observed")]
+        assert state["movements"][0]["time_to"] == at(1).isoformat()  # the original
+
+    @pytest.mark.it(
+        "a go-around is never a 'first seen' departure, even with the aircraft forgotten"
+    )
+    def test_withdrawn_not_first_seen(self):
+        # State from the previous version: arrival kept, aircraft forgotten.
+        state = run(
+            poll(0, target(state="air", alt=400, vr=-700, lon_nm=-3)),
+            poll(0.5),
+            poll(1),
+        )
+        state["aircraft"] = {}
+        state = run(
+            poll(1.5),
+            poll(2, target(state="air", alt=1200, vr=1800, lon_nm=-3.2)),
+            state=state,
+        )
+        assert kinds(state) == []
 
     @pytest.mark.it("a lost store forgets every aircraft (no bridge across it)")
     def test_store_loss_forgets(self):
@@ -345,11 +364,22 @@ class TestObserved:
         state = run(poll(0.5, target(state="air", alt=300)), state=state)
         assert kinds(state) == []
 
-    @pytest.mark.it(
-        "forgets aircraft older than 15 min before using them, even after failures"
-    )
+    @pytest.mark.it("forgets an aircraft not seen for 15 min, even across failed polls")
     def test_forgotten_before_use(self):
-        state = run(poll(0, target()), "busy", poll(15.5, target(state="air", alt=300)))
+        # Remembered, a climbing aircraft is never 'first seen'; forgotten, it is.
+        state = run(
+            poll(0, target(state="air", alt=2000, vr=0, lon_nm=-3)),
+            "busy",
+            poll(15.5),
+            poll(16, target(state="air", alt=2100, vr=1500, lon_nm=-3)),
+        )
+        assert kinds(state) == [("departure", "inferred")]
+        state = run(
+            poll(0, target(state="air", alt=2000, vr=0, lon_nm=-3)),
+            "busy",
+            poll(14),
+            poll(14.5, target(state="air", alt=2100, vr=1500, lon_nm=-3)),
+        )
         assert kinds(state) == []
 
     @pytest.mark.it("never bridges backwards in time")
