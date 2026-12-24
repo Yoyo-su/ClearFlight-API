@@ -1,0 +1,72 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "airport": {
+      "code": "KJFK",
+      "icao": "KJFK",
+      "iata": "JFK",
+      "name": "John F. Kennedy International Airport",
+      "city": "New York",
+      "country": "United States",
+      "country_code": "US",
+      "timezone": "America/New_York"
+    },
+    "level": "red",
+    "score": 5,
+    "grey_reason": null,
+    "version": "v0.1",
+    "signs": [
+      {
+        "kind": "circling",
+        "status": "present",
+        "points": 1,
+        "basis": "2 aircraft circling nearby in the last 20 min",
+        "scored": null
+      },
+      {
+        "kind": "taxi_out",
+        "status": "present",
+        "points": 1,
+        "basis": "taxi-out about 28 min over 3 departures in the last 30 min",
+        "scored": null
+      },
+      {
+        "kind": "go_arounds",
+        "status": "absent",
+        "points": 0,
+        "basis": "0 go-arounds in the last 30 min (shown for information, not scored yet)",
+        "scored": false
+      },
+      {
+        "kind": "low_traffic",
+        "status": "unknown",
+        "points": 0,
+        "basis": "not measurable here now",
+        "scored": null
+      },
+      {
+        "kind": "faa",
+        "status": "present",
+        "points": 3,
+        "basis": "FAA: ground stop (until 9:45 am EST)",
+        "scored": null
+      }
+    ],
+    "window": {
+      "from": "2026-10-30T06:55:00Z",
+      "watched_minutes": 60
+    },
+    "faa": {
+      "airport": "JFK",
+      "kind": "ground_stop",
+      "reason": "WX:Wind",
+      "detail": "until 9:45 am EST",
+      "start": null,
+      "end": null,
+      "fetched_at": "2026-10-30T07:55:00Z"
+    },
+    "as_of": "2026-10-30T07:55:00Z",
+    "disclaimer": "Based on what volunteer receivers and the FAA show now. Not an official delay forecast."
+  }
+}

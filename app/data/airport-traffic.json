@@ -1,0 +1,7 @@
+{
+  "_about": "Published yearly aircraft movements (take-offs plus landings) for the 'very low traffic' sign (CF-012 design r3 §3b). Hand-maintained; only official figures (airport operator or government). Optional daytime_share defaults to 0.9. Airports without a row show the sign as unknown.",
+  "EGLL": {"movements_per_year": 477883, "year": 2025, "source": "https://mediacentre.heathrow.com/pressrelease/detail/24570", "note": "Heathrow media centre, 12 Jan 2026: air transport movements"},
+  "KDFW": {"movements_per_year": 743203, "year": 2024, "source": "https://www.dfwairport.com/dfwnewsroom/dfw-remains-worlds-third-busiest-airport-for-passenger-traffic/", "note": "DFW newsroom: operations in 2024"},
+  "KJFK": {"movements_per_year": 454573, "year": 2025, "source": "https://www.panynj.gov/content/dam/port-authority/aircraft-noise/jfkac-presentation-mar-2026.pdf", "note": "Port Authority JFK noise presentation, Mar 2026: total operations"},
+  "WSSS": {"movements_per_year": 374000, "year": 2025, "source": "https://www.changiairport.com/en/corporate/our-media-hub/publications/annual-reports/2025-26/air-hub-and-cargo.html", "note": "Changi Airport Group, Jan 2026: about 374,000 aircraft movements in calendar 2025"}
+}

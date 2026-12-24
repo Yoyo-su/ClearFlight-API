@@ -288,6 +288,44 @@ class MovementsResponse(BaseModel):
     disclaimer: str
 
 
+class DisruptionSign(BaseModel):
+    kind: Literal["circling", "taxi_out", "go_arounds", "low_traffic", "faa"]
+    status: Literal["present", "absent", "unknown", "not_applicable"]
+    points: int
+    basis: str
+    scored: bool | None = None  # go-arounds: False until the hand review passes
+
+
+class DisruptionWindow(BaseModel):
+    from_: datetime = Field(alias="from")
+    watched_minutes: int
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class FaaItem(BaseModel):
+    airport: str
+    kind: Literal["ground_stop", "delay_programme", "delay", "closure"]
+    reason: str
+    detail: str
+    start: datetime | None = None  # closures only: when it applies
+    end: datetime | None = None
+    fetched_at: datetime
+
+
+class DisruptionResponse(BaseModel):
+    airport: ConditionsAirport
+    level: Literal["green", "amber", "red", "grey"]
+    score: int | None  # null when grey
+    grey_reason: Literal["not_watched", "not_visible"] | None
+    version: str
+    signs: list[DisruptionSign]
+    window: DisruptionWindow | None  # the open watched window
+    faa: FaaItem | None  # the FAA item in force (US), shown even when grey
+    as_of: datetime
+    disclaimer: str
+
+
 class ErrorResponse(BaseModel):
     detail: str
     reason: str

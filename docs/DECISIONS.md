@@ -17,6 +17,14 @@ Locked pilot decisions live in [development-plan.md §1](development-plan.md) an
 
 ## Entries
 
+### D-020: CF-012 is a delay light and score from live signs of delays (2026-12-24)
+- **Decision:** CF-012 shows a traffic light (green "no signs of delays", amber "some signs", red "significant signs", grey "not watched long enough") and a score, built from signs seen now: aircraft holding, long taxi-out or departure queue (where ground traffic is seen), go-arounds, FAA delay programmes and ground stops (US), and traffic far below a typical rate. The typical rate comes from a static file of published yearly movement totals (source and year per airport). The hover shows which signs caused the light. Point values and thresholds are starting points, tuned on our recordings.
+- **Why:** the owner wants the app to focus on what is happening now. Lighter traffic doesn't mean delays (delays often build at normal or peak traffic), so a traffic rate can't drive a delay light; the signs above can, with no data collection.
+- **Alternatives considered:** a traffic rate against OpenSky historical flights (needs a licence and many matched hours); a baseline from our own detector (needs background collection, against P6); a "busier/quieter than usual" signal or a traffic-ratio score (light traffic isn't disruption).
+- **Consequences:** no baselines, no stored history, no OpenSky historical data; CF-012 needs no eligibility rule; very low traffic is a weak sign that can't make the light red alone.
+- **Source:** owner, 2026-12-24; plan v1.4 §0c, P7
+- **Status:** accepted
+
 ### D-019: Bridge ground-air gaps up to 10 minutes, across failed polls (2026-12-24)
 - **Decision:** a ground fix and an airborne fix of one aircraft (either order) up to 10 min apart give an inferred movement (was 120 s in one window). Aircraft are remembered across failed polls and watching gaps for 15 min (pending arrivals are still dropped; a lost store forgets everything). A movement with no callsign on its newer fix takes the earlier fix's, if that fix was airborne. A bridged movement over 2 min shows its whole time range.
 - **Changed by the design critique** (3 High, 3 Medium, all confirmed): store loss stays a hard reset; bridges must go forward in time; a landing seen on the ground is no longer withdrawn when the aircraft flies again; a movement never borrows an earlier ground fix's callsign (it may be the previous flight's); a store loss forgets aircraft and pending arrivals but keeps the duplicate guards, so a plane forgotten just after departing isn't counted twice; the 15-minute memory is applied before use; the API docs and the list show the time range. A remembered airborne aircraft is never "first seen", which made D-017's 10-minute go-around block redundant, so it was removed; a fix that withdraws an arrival can't be a first-seen departure either (code review).

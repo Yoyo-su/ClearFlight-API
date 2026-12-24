@@ -2,11 +2,16 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   fetchAircraft,
+  fetchDisruption,
   fetchMovements,
   fetchNearby,
   fetchRadar,
 } from "../api/client";
-import type { AircraftPosition, ConditionsResponse } from "../api/types";
+import type {
+  AircraftPosition,
+  ConditionsResponse,
+  DisruptionResponse,
+} from "../api/types";
 import { useAirportData } from "../hooks/useConditions";
 import { useNow } from "../hooks/useNow";
 import {
@@ -111,6 +116,12 @@ export function AirportMap({
   // Movements are detected only while positions are polled, i.e. while this
   // section is on screen (CF-011), so the list lives here and shares its gate.
   const moves = useAirportData(code, fetchMovements, {
+    active: onScreen,
+    refreshMs: AIRCRAFT_REFRESH_MS,
+    cooldownMs: AIRCRAFT_REFRESH_MS,
+  });
+  // The delay light reads the same watched window (CF-012), so the same gate.
+  const delay = useAirportData(code, fetchDisruption, {
     active: onScreen,
     refreshMs: AIRCRAFT_REFRESH_MS,
     cooldownMs: AIRCRAFT_REFRESH_MS,
@@ -455,6 +466,15 @@ export function AirportMap({
           </tbody>
         </table>
       </div>
+      <DelayLight
+        data={delay.state.data}
+        failed={delay.state.failure !== null}
+        stale={
+          delay.state.refreshFailed ||
+          (delay.state.data !== null &&
+            now.getTime() - Date.parse(delay.state.data.as_of) > LIGHT_STALE_MS)
+        }
+      />
       <MovementsList
         data={movesData}
         failed={moves.state.failure !== null}
@@ -492,6 +512,108 @@ function movementWhen(
 }
 
 /** Recent departures and arrivals detected while this airport's live map was open (CF-011). */
+const LIGHT_STALE_MS = 90_000; // three missed 30-s refreshes
+const LIGHT_TEXT = {
+  green: "No signs of delays",
+  amber: "Some signs of delays",
+  red: "Significant signs of delays",
+} as const;
+const GREY_TEXT = {
+  not_watched: "Not watched long enough",
+  not_visible: "Can't see enough here",
+} as const;
+const FAA_KIND = {
+  ground_stop: "ground stop",
+  delay_programme: "ground delay programme",
+  delay: "delays",
+  closure: "airport closed",
+} as const;
+
+/** The delay light: signs of delays seen now, with its basis (CF-012 §1, §6). */
+function DelayLight({
+  data,
+  failed,
+  stale,
+}: {
+  data: DisruptionResponse | null;
+  failed: boolean;
+  stale: boolean;
+}) {
+  if (data && stale)
+    // A light that couldn't be refreshed says nothing about now: never keep
+    // showing an old green, amber or red.
+    return (
+      <section className="delay-light" aria-labelledby="delay-light-title">
+        <h3 id="delay-light-title" className="delay-light-head">
+          <span className="delay-dot delay-grey" aria-hidden="true" />
+          <span>Delay light out of date</span>
+        </h3>
+        <p className="muted small">
+          It couldn&apos;t be refreshed, so it isn&apos;t shown.
+        </p>
+      </section>
+    );
+  if (!data)
+    return (
+      <p className="muted small" role="status">
+        {failed
+          ? "The delay light couldn't be loaded."
+          : "Checking for signs of delays…"}
+      </p>
+    );
+  const grey = data.level === "grey";
+  const text =
+    data.level === "grey"
+      ? GREY_TEXT[data.grey_reason ?? "not_watched"]
+      : LIGHT_TEXT[data.level];
+  const present = data.signs.filter((s) => s.status === "present");
+  const unknown = data.signs.filter(
+    (s) => s.status === "unknown" && s.kind !== "faa",
+  );
+  return (
+    <section className="delay-light" aria-labelledby="delay-light-title">
+      <h3 id="delay-light-title" className="delay-light-head">
+        <span className={`delay-dot delay-${data.level}`} aria-hidden="true" />
+        <span>{text}</span>
+        {data.score !== null && (
+          <span className="muted small"> · score {data.score}</span>
+        )}
+      </h3>
+      {present.length > 0 && (
+        <ul className="small delay-basis">
+          {present.map((s) => (
+            <li key={s.kind}>
+              {s.basis}
+              {s.points > 0 ? ` (+${s.points})` : ""}
+            </li>
+          ))}
+        </ul>
+      )}
+      {grey && data.faa && (
+        <p className="small">
+          FAA: {FAA_KIND[data.faa.kind]} ({data.faa.detail}).
+        </p>
+      )}
+      <p className="muted small">
+        {data.window
+          ? `Watched the last ${data.window.watched_minutes} min without a break.`
+          : "Signs are read only while this map is open."}
+        {unknown.length > 0 &&
+          ` Not measurable here now: ${unknown.map((s) => SIGN_NAME[s.kind]).join(", ")}.`}
+      </p>
+      <p className="muted small">{data.disclaimer}</p>
+    </section>
+  );
+}
+
+const SIGN_NAME = {
+  circling: "circling",
+  taxi_out: "taxi-out",
+  go_arounds: "go-arounds",
+  low_traffic: "traffic level",
+  faa: "FAA status",
+} as const;
+
 function MovementsList({
   data,
   failed,

@@ -90,6 +90,7 @@ let layers: {
   nearby: () => Route;
   radar: () => Route;
   movements: () => Route;
+  disruption: () => Route;
 };
 
 let conditionsFixture = "conditions-egll-severe";
@@ -100,6 +101,7 @@ function makeFetch() {
     if (url.includes("/nearby-conditions")) return layers.nearby();
     if (url.includes("/map/radar")) return layers.radar();
     if (url.includes("/movements")) return layers.movements();
+    if (url.includes("/disruption")) return layers.disruption();
     if (url.includes("/forecast")) return fixture("forecast-egll-fog");
     return fixture(conditionsFixture);
   });
@@ -138,6 +140,7 @@ beforeEach(() => {
     nearby: () => fixture("nearby-egll-available"),
     radar: () => fixture("radar-disabled"),
     movements: () => fixture("movements-egll-not-watched"),
+    disruption: () => fixture("disruption-egll-not-watched"),
   };
 });
 
@@ -471,6 +474,111 @@ describe("live map: review round 2 fixes (CF-010)", () => {
   });
 });
 
+describe("live map: delay light (CF-012)", () => {
+  function light() {
+    return within(section()).getByRole("region", {
+      name: /signs of delays|Not watched|Can't see/,
+    });
+  }
+
+  async function show(name: string) {
+    layers.disruption = () => fixture(name);
+    const fetch = await renderMap();
+    await setOnScreen(true);
+    await settle();
+    return fetch;
+  }
+
+  it("shows a red light with its score and the signs behind it", async () => {
+    await show("disruption-kjfk-red");
+    expect(light()).toHaveAccessibleName(/^Significant signs of delays/);
+    expect(light()).toHaveTextContent("score 5");
+    expect(light()).toHaveTextContent(
+      /2 aircraft circling nearby in the last 20 min \(\+1\)/,
+    );
+    expect(light()).toHaveTextContent(
+      /taxi-out about 28 min over 3 departures in the last 30 min \(\+1\)/,
+    );
+    expect(light()).toHaveTextContent(
+      /FAA: ground stop \(until 9:45 am EST\) \(\+3\)/,
+    );
+    expect(light()).toHaveTextContent(
+      "Watched the last 60 min without a break.",
+    );
+    expect(light()).toHaveTextContent("Not an official delay forecast.");
+  });
+
+  it("is green only with a score of 0, and lists what it couldn't measure", async () => {
+    await show("disruption-rksi-green");
+    expect(light()).toHaveAccessibleName(/^No signs of delays/);
+    expect(light()).toHaveTextContent("score 0");
+    expect(light()).toHaveTextContent(
+      "Not measurable here now: taxi-out, traffic level.",
+    );
+  });
+
+  it("is grey without a score when not watched, and still shows an FAA stop as text", async () => {
+    await show("disruption-kjfk-grey-faa");
+    expect(light()).toHaveAccessibleName(/^Not watched long enough/);
+    expect(light()).not.toHaveTextContent(/score/);
+    expect(light()).toHaveTextContent("FAA: ground stop (until 9:45 am EST).");
+    expect(light()).toHaveTextContent(
+      "Signs are read only while this map is open.",
+    );
+  });
+
+  it("stops showing an old light when refreshes fail", async () => {
+    const replies: Route[] = [fixture("disruption-rksi-green")];
+    layers.disruption = () => replies.shift() ?? "network";
+    await renderMap();
+    await setOnScreen(true);
+    await settle();
+    expect(light()).toHaveAccessibleName(/^No signs of delays/);
+    await settle(60_000);
+    expect(
+      within(section()).getByRole("region", {
+        name: "Delay light out of date",
+      }),
+    ).toBeInTheDocument();
+    expect(within(section()).queryByText(/No signs of delays/)).toBeNull();
+  });
+
+  it("stops showing a light whose reading is over 90 s old", async () => {
+    layers.disruption = () => fixture("disruption-rksi-green");
+    await renderMap();
+    await setOnScreen(true);
+    await settle(95_000); // refreshes succeed but keep the old as_of
+    expect(
+      within(section()).getByRole("region", {
+        name: "Delay light out of date",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("never says it predicts delays", async () => {
+    await show("disruption-kjfk-red");
+    expect(within(section()).queryByText(/predict/i)).toBeNull();
+  });
+
+  it("says so when the light can't be loaded", async () => {
+    layers.disruption = () => "network";
+    await renderMap();
+    await setOnScreen(true);
+    await settle();
+    expect(
+      within(section()).getByText("The delay light couldn't be loaded."),
+    ).toBeInTheDocument();
+  });
+
+  it("requests the light only while the map section is on screen", async () => {
+    const fetch = await renderMap();
+    expect(calls(fetch, "/disruption")).toBe(0);
+    await setOnScreen(true);
+    await settle();
+    expect(calls(fetch, "/disruption")).toBe(1);
+  });
+});
+
 describe("live map: recent movements (CF-011)", () => {
   function movementsTable() {
     return screen.getByRole("table", { name: /Recent movements/ });
@@ -508,7 +616,9 @@ describe("live map: recent movements (CF-011)", () => {
     await setOnScreen(true);
     await settle();
     const row = within(movementsTable()).getByText("KAL9313").closest("tr");
-    expect(row).toHaveTextContent(/between 07:42 .*\(07:42 UTC\) and 07:52 .*\(07:52 UTC\)/);
+    expect(row).toHaveTextContent(
+      /between 07:42 .*\(07:42 UTC\) and 07:52 .*\(07:52 UTC\)/,
+    );
     const short = within(movementsTable()).getByText("JNA480").closest("tr");
     expect(short).not.toHaveTextContent(/between/);
   });

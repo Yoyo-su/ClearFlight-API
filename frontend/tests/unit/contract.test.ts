@@ -12,6 +12,7 @@ import {
   NearbyConditionsResponseSchema,
   RadarResponseSchema,
   MovementsResponseSchema,
+  DisruptionResponseSchema,
 } from "../../src/api/types";
 import { fixture } from "./helpers";
 
@@ -35,6 +36,8 @@ function schemaFor(name: string, status: number): Schema<unknown> {
   if (status === 200 && name.startsWith("radar-")) return RadarResponseSchema;
   if (status === 200 && name.startsWith("movements-"))
     return MovementsResponseSchema;
+  if (status === 200 && name.startsWith("disruption-"))
+    return DisruptionResponseSchema;
   return status === 200 ? ConditionsResponseSchema : ErrorResponseSchema;
 }
 

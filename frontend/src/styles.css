@@ -964,3 +964,38 @@ h2 {
     font-size: 13px;
   }
 }
+
+/* CF-012 delay light: the colour is never the only cue (text and score). */
+.delay-light {
+  margin: 0.75rem 0;
+}
+.delay-light-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1rem;
+  margin: 0 0 0.25rem;
+}
+.delay-dot {
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  border: 1px solid #333;
+  flex: none;
+}
+.delay-green {
+  background: #2e7d32;
+}
+.delay-amber {
+  background: #f9a825;
+}
+.delay-red {
+  background: #c62828;
+}
+.delay-grey {
+  background: #9e9e9e;
+}
+.delay-basis {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}

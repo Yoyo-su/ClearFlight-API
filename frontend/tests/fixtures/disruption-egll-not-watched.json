@@ -1,0 +1,61 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "airport": {
+      "code": "EGLL",
+      "icao": "EGLL",
+      "iata": "LHR",
+      "name": "London Heathrow Airport",
+      "city": "London",
+      "country": "United Kingdom",
+      "country_code": "GB",
+      "timezone": "Europe/London"
+    },
+    "level": "grey",
+    "score": null,
+    "grey_reason": "not_watched",
+    "version": "v0.1",
+    "signs": [
+      {
+        "kind": "circling",
+        "status": "unknown",
+        "points": 0,
+        "basis": "not watched now",
+        "scored": null
+      },
+      {
+        "kind": "taxi_out",
+        "status": "unknown",
+        "points": 0,
+        "basis": "not watched now",
+        "scored": null
+      },
+      {
+        "kind": "go_arounds",
+        "status": "unknown",
+        "points": 0,
+        "basis": "not watched now",
+        "scored": null
+      },
+      {
+        "kind": "low_traffic",
+        "status": "unknown",
+        "points": 0,
+        "basis": "not watched now",
+        "scored": null
+      },
+      {
+        "kind": "faa",
+        "status": "not_applicable",
+        "points": 0,
+        "basis": "FAA status only covers US airports",
+        "scored": null
+      }
+    ],
+    "window": null,
+    "faa": null,
+    "as_of": "2026-10-30T07:55:00Z",
+    "disclaimer": "Based on what volunteer receivers and the FAA show now. Not an official delay forecast."
+  }
+}

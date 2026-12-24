@@ -1,0 +1,9 @@
+{
+  "airports": 6640,
+  "generated_at": "2026-12-24T13:45:57+00:00",
+  "row_count": 9292,
+  "sources": {
+    "airports": "/home/icarus/.claude/jobs/57316794/tmp/c12/airports_src.csv",
+    "runways": "/home/icarus/.claude/jobs/57316794/tmp/c12/runways.csv"
+  }
+}
