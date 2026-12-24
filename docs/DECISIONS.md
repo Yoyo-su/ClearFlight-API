@@ -17,6 +17,14 @@ Locked pilot decisions live in [development-plan.md §1](development-plan.md) an
 
 ## Entries
 
+### D-019: Bridge ground-air gaps up to 10 minutes, across failed polls (2026-12-24)
+- **Decision:** a ground fix and an airborne fix of one aircraft (either order) up to 10 min apart give an inferred movement (was 120 s in one window). Aircraft are remembered across failed polls and watching gaps for 15 min (pending arrivals are still dropped; a lost store forgets everything). A movement with no callsign on its newer fix takes the earlier fix's, if that fix was airborne. A bridged movement over 2 min shows its whole time range.
+- **Changed by the design critique** (3 High, 3 Medium, all confirmed): store loss stays a hard reset; bridges must go forward in time; a landing seen on the ground is no longer withdrawn when the aircraft flies again; a movement never borrows an earlier ground fix's callsign (it may be the previous flight's); a store loss forgets aircraft and pending arrivals but keeps the duplicate guards, so a plane forgotten just after departing isn't counted twice; the 15-minute memory is applied before use; the API docs and the list show the time range. A remembered airborne aircraft is never "first seen", which made D-017's 10-minute go-around block redundant, so it was removed; a fix that withdraws an arrival can't be a first-seen departure either (code review).
+- **Why:** at KSFO most missed take-offs fell in runs of failed polls, which made the detector forget every aircraft; at KDFW bridged landings had real gaps and lost their callsign. On the examined board hours (full comparison), found rose from 86.7% to 95.8% at KDFW (332 → 367 of 383) and from 91.2% to 98.8% at KSFO (156 → 169 of 171). 10 new unmatched detections: 6 are flights a passenger board doesn't list (business, private, cargo), 4 are airline flights not checked.
+- **Alternatives considered:** a longer gap only (KDFW +8, KSFO +0); remembering aircraft only across failed polls, not watching gaps (the same logic applies to both).
+- **Source:** owner, 2026-12-24; [proposal](gap-bridging-proposal.md); amends D-014 and D-017
+- **Status:** accepted
+
 ### D-018: Movements are no longer validated against airport boards (2026-12-23)
 - **Decision:**
   - **Observed movements** (the aircraft seen on the ground and in the air) are accepted as real without board checks. They are labelled observed, with no "validated" or "experimental" claim.
