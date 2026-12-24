@@ -49,7 +49,7 @@ Each sign is **present** (with points), **absent** (0), **unknown** (can't be ju
 | **Taxi-out** | ground-visible over the last 30 min, at least 3 measured take-offs in the last 30 min | median taxi-out (below) | 25+ min: +1; 40+: +2 |
 | **Go-arounds** | watched 25+ min, air-visible over the last 30 min, and §3a accepted | go-arounds (§3a) in the last 30 min | 2+: +1 |
 | **FAA** (US) | feed fetched under 15 min ago | the strongest item in force for this airport: ground stop or full closure +3; ground delay programme, or arrival/departure delay of 15+ min, +2 (one FAA item scores, never a sum) | +2 or +3 |
-| **Very low traffic** | daytime (06:00–23:00 local), watched 45+ min, air-visible over the last 60 min, a typical-traffic row, and at least 10 expected movements | movements seen in the last 60 min of the window (observed + estimated, withdrawn excluded) under 25% of expected (§3b) | +1, and on its own caps at amber |
+| **Very low traffic** | at least 45 daytime (06:00–23:00 local) minutes in the last 60 min of the window, air-visible over **those same daytime minutes**, a typical-traffic row, and at least 10 expected movements | movements seen in the last 60 min of the window (observed + estimated, withdrawn excluded) under 25% of expected (§3b) | +1, and on its own caps at amber |
 
 **Light:**
 - **Grey** unless at least one local sign is **absent or present** (measurable). Unknown everywhere means grey, however long it was watched. So green always means something was measured and found calm.
@@ -104,7 +104,7 @@ Acceptance before it scores: synthetic positive and negative tests pass, and **e
 - Circling: a 360° turn completed over 9 min after an earlier 30° turn counts; dropping to 2,000 ft clears; alternating turns never make a circle; a hold attributed to a neighbouring airport doesn't count; one aircraft counts once.
 - Taxi-out: a runway queue raises taxi-out; a 6-min stop on a taxiway far from runways (not the first still spell) doesn't reset it; a D-019 bridged departure isn't measured; a ground gap over 3 min or missing speed isn't measured.
 - Go-arounds: synthetic positive and negative cases, missing fields, fix gaps; the hand review of recording candidates is recorded in the build notes.
-- Traffic: a 12-hour window uses only its last 60 min for both counted and expected; prorating to daytime minutes, daytime clipping, the 10-expected floor, estimated counted and withdrawn excluded.
+- Traffic: at 06:10 after a good night hour and 10 blind daytime minutes, unknown (dawn case); a 12-hour window uses only its last 60 min for both counted and expected; prorating to daytime minutes, daytime clipping, the 10-expected floor, estimated counted and withdrawn excluded.
 - FAA: recorded XML for a ground stop, a programme with delays (scored once), a partial closure (ignored), an expired item, a stale feed, KJFK mapping, non-US `not_applicable`.
 - Recordings: each kept KDFW, KSFO and WSSS recording replays to a recorded expected light per 30-min step (golden file), and none is red.
 - UI unit and e2e: each light, grey reasons, the basis line, the disclaimer, and a check that no string says "predict".
@@ -130,4 +130,5 @@ Report: `~/codex-reviews/ClearFlight-API-cf012-critique-20261224T121025Z.md` (4 
 Round 2 report: `~/codex-reviews/ClearFlight-API-cf012-critique-r2-20261224T121301Z.md` (round 1: 5 resolved, 5 partly; new: 1 High, 2 Medium; all accepted in r3):
 - **High:** visibility over the whole window let a later blind hour look calm → visibility over each sign's own period.
 - **Medium:** traffic counted over 6 h of kept movements against a 12-h expectation → both over the last 60 min. One turn sum couldn't do a rolling 10-min circle → timestamped increments.
+- **Round 3** (`~/codex-reviews/ClearFlight-API-cf012-critique-r3-20261224T121424Z.md`): all round-2 findings resolved; one new High: at dawn, visibility from the night hour could vouch for blind daytime minutes and score low traffic → visibility, counting and expectation all use the same daytime minutes, with at least 45 of them. Fixed after the last allowed round, without a fourth.
 - **Partly resolved items:** parked spells need continuity and only reset on a first or 15-min stop; dropping below 2,000 ft clears turns; boundary movements count by `time_to`; whole-airport closures defined.
