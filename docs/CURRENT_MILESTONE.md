@@ -1,6 +1,6 @@
 # Current milestone: CF-011 Observed movements
 
-**Status:** Implementing on `feat/p5-sample-probes` (includes `feat/cf-011-observed-movements`; not pushed). Design r3 approved 2026-11-15 (D-014), limits D-017, validation D-018.
+**Status:** CF-011 merged (PR #27, every airport experimental). Follow-up on `feat/p5-sample-probes`: P5′ validation tooling and results, limits D-017, validation closed by D-018, observed/estimated labels. Design r3 approved 2026-11-15 (D-014).
 **Source of truth:** [docs/development-plan.md](development-plan.md) v1.3 (§0b, §5 CF-011, §7, §8); decisions D-012 to D-018
 **Last updated:** 2026-12-23
 
@@ -11,9 +11,9 @@ Recent departures and arrivals on the airport map, detected from live positions 
 - **Done:** field elevation in the catalogue; detector, store and positions hook; `GET /v1/airports/{code}/movements`; the "Recent movements" list; the 120 s gap rule; the D-017 limits and late callsigns.
 - **Validation closed (D-018, 2026-12-23):** board checks at WSSS, KSFO and KDFW (`docs/validation/`) found no observed movement that didn't happen, so movements are no longer validated against boards.
 - **Remaining:**
-  - replace the `validation` field and labels: observed, and estimated for inferred (API, UI, fixtures);
+  - done 2026-12-23: the `validation` field is gone; labels are observed and estimated (API, UI, fixtures);
   - optional: a proposal for the 2–8 min ground-to-air gap (most KSFO and KDFW misses), tested on the kept recordings;
-  - reviews, then the CF-011 PR.
+  - the follow-up PR.
 - **Open before CF-012:** its eligibility rule (plan v1.3 §0b).
 
 ## Previous: CF-010 Airport map (merged, PR #26)
