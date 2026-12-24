@@ -212,6 +212,28 @@ def radar_index(minutes_old: int = 5, **changes):
     return index
 
 
+def disruption_cases():
+    """CF-012: synthetic watched states (the scoring tests' builder) at NOW."""
+    from tests.test_disruption import state
+
+    stop = {
+        "airport": "JFK",
+        "kind": "ground_stop",
+        "reason": "WX:Wind",
+        "detail": "until 9:45 am EST",
+    }
+    return {
+        "disruption-egll-not-watched": ("EGLL", None, []),
+        "disruption-kjfk-grey-faa": ("KJFK", None, [stop]),
+        "disruption-kjfk-red": (
+            "KJFK",
+            state(now=NOW, circles=2, taxi=(26, 28, 30), movements=30),
+            [stop],
+        ),
+        "disruption-rksi-green": ("RKSI", state(now=NOW, movements=30), []),
+    }
+
+
 def movements_cases():
     """CF-011: the RKSI probe (observed and inferred) re-dated to end at NOW."""
     from app.services import movements as mv
@@ -372,6 +394,17 @@ def _record(out: Path) -> int:
             "app.api.movements.utc_now", return_value=NOW
         ):
             save(name, client.get(f"/v1/airports/{code}/movements"))
+    from app.services import faa
+
+    for name, (code, state, items) in disruption_cases().items():
+        store = fakeredis.FakeStrictRedis(decode_responses=True)
+        if state is not None:
+            store.set(f"movements:v1:adsblol:{code}", json.dumps(state))
+        feed = {"fetched_at": NOW.isoformat(), "updated": None, "items": items}
+        with mock.patch.object(cache, "redis_client", store), mock.patch(
+            "app.api.disruption.utc_now", return_value=NOW
+        ), mock.patch.object(faa, "status", return_value=feed):
+            save(name, client.get(f"/v1/airports/{code}/disruption"))
     for name, query in SEARCHES.items():
         save(name, client.get("/v1/airports/search", params={"q": query}))
 

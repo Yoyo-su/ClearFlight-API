@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.api.models import (
+    DisruptionResponse,
     AirportSearchResponse,
     ConditionsResponse,
     ErrorResponse,
@@ -41,6 +42,8 @@ def model_for(name: str, status: int):
         return NearbyConditionsResponse
     if name.startswith("movements-") and status == 200:
         return MovementsResponse
+    if name.startswith("disruption-") and status == 200:
+        return DisruptionResponse
     if name.startswith("radar-") and status == 200:
         return RadarResponse
     if status == 200:

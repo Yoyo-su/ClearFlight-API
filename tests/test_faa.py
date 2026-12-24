@@ -136,6 +136,21 @@ class TestParse:
         )  # a day of slack
         assert faa.closure_time("whenever", near) is None
 
+    @pytest.mark.it("refuses DTDs and entities (XML bombs) and oversized documents")
+    @pytest.mark.parametrize(
+        "xml",
+        [
+            '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><AIRPORT_STATUS_INFORMATION>&a;</AIRPORT_STATUS_INFORMATION>',
+            "<!doctype AIRPORT_STATUS_INFORMATION><AIRPORT_STATUS_INFORMATION/>",
+            "<AIRPORT_STATUS_INFORMATION>"
+            + " " * 2_000_000
+            + "</AIRPORT_STATUS_INFORMATION>",
+        ],
+    )
+    def test_refused(self, xml):
+        with pytest.raises(faa.FaaError):
+            faa.parse(xml)
+
     @pytest.mark.it("rejects a document that isn't the status feed")
     @pytest.mark.parametrize("xml", ["<html>", "<other/>"])
     def test_unreadable(self, xml):

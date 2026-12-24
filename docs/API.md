@@ -153,6 +153,19 @@ Recent departures and arrivals detected near the airport **while someone had its
 
 **Rules (D-014, D-017, D-019):** attributed to the nearest catalogue airport within 4 nm, dropped when a second airport is within 1 nm of that distance; observed transitions need fixes within 90 s in one window; movements inferred from the air alone need a known field elevation and over 200 fpm, with departures first seen under 3,000 ft above the field within 4 nm and arrivals last seen under 1,500 ft within 3.5 nm, never at a window's edge; a departure without a callsign takes the first one that aircraft sends within 5 minutes, unless it is seen on the ground first; an inferred arrival needs 2 absent polls and is withdrawn if the aircraft reappears airborne within 10 minutes, unless it was seen on the ground since; an aircraft remembered as airborne (up to 15 minutes, across failed polls) is never first seen; a ground fix and an airborne fix up to 10 minutes apart, across missed or failed polls, give an inferred movement attributed at the ground fix, spanning the gap, with the earlier fix's callsign if the newer has none and the earlier was airborne; one movement per aircraft and kind per 10 minutes; helicopters are excluded.
 
+## GET /v1/airports/{code}/disruption
+The delay light: signs of delays seen now (CF-012, D-020, [design r4](cf-012-design.md)). It reads the movement store and, for US airports, the cached FAA NAS status feed; it never polls positions, so local signs exist only while the airport's live map is open.
+
+**Response:**
+- `airport` (as `/conditions`);
+- `level`: `green` ("no signs of delays"), `amber` (score 1-2), `red` (score 3+) or `grey`; `score`: the points total, **null when grey**; `grey_reason`: `not_watched` (no open watched window, or under 15 min) or `not_visible` (watched, but no local sign could be measured); `version`: the rules' version (`v0.1`);
+- `signs`: `kind` (`circling`, `taxi_out`, `go_arounds`, `low_traffic`, `faa`), `status` (`present`, `absent`, `unknown`, `not_applicable`), `points`, `basis` (what was seen), and `scored` (go-arounds only: `false` until their hand review passes);
+- `window`: the open watched window's start and `watched_minutes`, or null; `faa`: the FAA item in force (ground stop, delay programme, delays of 15+ min, or a whole-airport closure) with `fetched_at`, shown even when the light is grey; `as_of`; `disclaimer`.
+
+**Rules (heuristic v0.1, design r4 §3):** only the current watched window counts (a failed poll starts a new one), and each sign needs airborne (or ground) aircraft in at least 80% of the polls of its own period. Circling: distinct aircraft (not light aircraft) completing a 360° turn above 2,000 ft, attributed to the nearest scheduled airport, in the last 20 min: 2-3 +1, 4+ +2. Taxi-out: median of at least 3 timed departures in the last 30 min (from appearing on the ground away from runways, or leaving a parking spell, to the last ground fix of an observed take-off): 25+ min +1, 40+ +2. FAA: the strongest item only, +3 for a stop or closure, +2 otherwise; unknown if the feed is over 15 min old. Very low traffic: under 25% of the published yearly average for the daytime minutes watched (needs 45 of the last 60 and 10 expected): +1, never red alone. The light is grey unless at least one local sign was measured.
+
+**Errors:** 400 invalid code, 404 unknown airport.
+
 ## GET /v1/airports/{code}/nearby-conditions
 Observed conditions at reporting stations within **50 nm** of the airport (CF-010; [design](cf-010-design.md) §4, D-013). The airport itself is excluded; its own conditions come from `/conditions`.
 - **Data:** one AWC METAR bounding-box query per airport, validated (station pattern, coordinates), de-duplicated (the latest observation per station) and filtered by true distance.

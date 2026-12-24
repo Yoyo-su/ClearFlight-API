@@ -26,6 +26,7 @@ CACHE_KEY = "faa:nas-status:v1"
 REFRESH = timedelta(minutes=5)
 STALE = timedelta(minutes=15)  # an older feed makes the FAA sign unknown
 CACHE_TTL_S = int(STALE.total_seconds())
+MAX_BYTES = 2_000_000  # the feed is a few kB
 DELAY_MIN = 15  # minutes: a general arrival/departure delay counts from here
 
 STOP, PROGRAMME, DELAY, CLOSURE = "ground_stop", "delay_programme", "delay", "closure"
@@ -87,8 +88,16 @@ def text(el: ET.Element, tag: str) -> str:
 
 def parse(xml: str | bytes) -> dict:
     """The feed as {"updated": iso | None, "items": [...]}; raises FaaError."""
+    raw = xml.encode() if isinstance(xml, str) else xml
+    if len(raw) > MAX_BYTES:
+        raise FaaError("too_large")
+    if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+        # No DTD, so no entity expansion or external entities (XML bombs);
+        # the FAA feed declares none.
+        raise FaaError("declarations_refused")
     try:
-        root = ET.fromstring(xml)
+        # DTDs and entities were refused above, so B314's attacks can't apply.
+        root = ET.fromstring(raw)  # nosec B314
     except ET.ParseError as e:
         raise FaaError("unreadable") from e
     if root.tag != "AIRPORT_STATUS_INFORMATION":

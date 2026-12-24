@@ -366,7 +366,45 @@ export const MovementsResponseSchema = obj({
   disclaimer: str,
 });
 
+// CF-012 delay light (docs/cf-012-design.md §5).
+export const DisruptionSignSchema = obj({
+  kind: literal("circling", "taxi_out", "go_arounds", "low_traffic", "faa"),
+  status: literal("present", "absent", "unknown", "not_applicable"),
+  points: num,
+  basis: str,
+  scored: nullable(bool),
+});
+export const DisruptionResponseSchema = refine(
+  obj({
+    airport: AirportSchema,
+    level: literal("green", "amber", "red", "grey"),
+    score: nullable(num),
+    grey_reason: nullable(literal("not_watched", "not_visible")),
+    version: str,
+    signs: arr(DisruptionSignSchema),
+    window: nullable(obj({ from: datetime, watched_minutes: num })),
+    faa: nullable(
+      obj({
+        airport: str,
+        kind: literal("ground_stop", "delay_programme", "delay", "closure"),
+        reason: str,
+        detail: str,
+        fetched_at: datetime,
+      }),
+    ),
+    as_of: datetime,
+    disclaimer: str,
+  }),
+  (r) => {
+    if ((r.level === "grey") !== (r.score === null))
+      return "a grey light has no score, and only a grey light";
+    return null;
+  },
+);
+
 export type Airport = Infer<typeof AirportSchema>;
+export type DisruptionResponse = Infer<typeof DisruptionResponseSchema>;
+export type DisruptionSign = Infer<typeof DisruptionSignSchema>;
 export type Movement = Infer<typeof MovementSchema>;
 export type MovementsResponse = Infer<typeof MovementsResponseSchema>;
 export type AircraftPosition = Infer<typeof AircraftPositionSchema>;

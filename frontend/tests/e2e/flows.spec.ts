@@ -22,6 +22,7 @@ const MAP_DEFAULTS = {
   nearby: "nearby-egll-available",
   radar: "radar-disabled",
   movements: "movements-rksi-mixed",
+  disruption: "disruption-kjfk-red",
 };
 const OFFLINE_STYLE = {
   version: 8,
@@ -45,6 +46,7 @@ async function mockApi(
     nearby: string;
     radar: string;
     movements: string;
+    disruption: string;
   } = MAP_DEFAULTS,
 ) {
   await page.route("https://tiles.openfreemap.org/**", (route) =>
@@ -76,6 +78,7 @@ async function mockApi(
     else if (url.pathname.endsWith("/aircraft")) name = map.aircraft;
     else if (url.pathname.endsWith("/nearby-conditions")) name = map.nearby;
     else if (url.pathname.endsWith("/movements")) name = map.movements;
+    else if (url.pathname.endsWith("/disruption")) name = map.disruption;
     else name = conditions[code];
     if (!name)
       return route.fulfill({ status: 500, body: "unexpected request" });
@@ -324,6 +327,10 @@ test("the live map loads on scroll, lists the same data and is accessible (CF-01
   await expect(movements).toContainText(
     "Estimated (the moment itself wasn't seen)",
   );
+  // CF-012: the delay light, with its score and basis, on the same gate.
+  const light = page.getByRole("region", { name: /signs of delays/ });
+  await expect(light).toContainText("Significant signs of delays");
+  await expect(light).toContainText("score 5");
   await expectAccessible(page);
   await expectNoHorizontalScroll(page);
 });

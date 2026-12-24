@@ -8,6 +8,8 @@ import {
   RadarResponseSchema,
   MovementsResponseSchema,
   type MovementsResponse,
+  DisruptionResponseSchema,
+  type DisruptionResponse,
   type AircraftResponse,
   type NearbyConditionsResponse,
   type RadarResponse,
@@ -146,6 +148,17 @@ export function fetchMovements(
   return getJson(
     `/v1/airports/${encodeURIComponent(code)}/movements`,
     MovementsResponseSchema,
+    signal,
+  );
+}
+
+export function fetchDisruption(
+  code: string,
+  signal: AbortSignal,
+): Promise<ApiResult<DisruptionResponse>> {
+  return getJson(
+    `/v1/airports/${encodeURIComponent(code)}/disruption`,
+    DisruptionResponseSchema,
     signal,
   );
 }

@@ -1,0 +1,64 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "airport": {
+      "code": "RKSI",
+      "icao": "RKSI",
+      "iata": "ICN",
+      "name": "Incheon International Airport",
+      "city": "Seoul",
+      "country": "South Korea",
+      "country_code": "KR",
+      "timezone": "Asia/Seoul"
+    },
+    "level": "green",
+    "score": 0,
+    "grey_reason": null,
+    "version": "v0.1",
+    "signs": [
+      {
+        "kind": "circling",
+        "status": "absent",
+        "points": 0,
+        "basis": "0 aircraft circling nearby in the last 20 min",
+        "scored": null
+      },
+      {
+        "kind": "taxi_out",
+        "status": "unknown",
+        "points": 0,
+        "basis": "not measurable here now",
+        "scored": null
+      },
+      {
+        "kind": "go_arounds",
+        "status": "absent",
+        "points": 0,
+        "basis": "0 go-arounds in the last 30 min (shown for information, not scored yet)",
+        "scored": false
+      },
+      {
+        "kind": "low_traffic",
+        "status": "unknown",
+        "points": 0,
+        "basis": "no published traffic figure",
+        "scored": null
+      },
+      {
+        "kind": "faa",
+        "status": "not_applicable",
+        "points": 0,
+        "basis": "FAA status only covers US airports",
+        "scored": null
+      }
+    ],
+    "window": {
+      "from": "2026-10-30T06:55:00Z",
+      "watched_minutes": 60
+    },
+    "faa": null,
+    "as_of": "2026-10-30T07:55:00Z",
+    "disclaimer": "Based on what volunteer receivers and the FAA show now. Not an official delay forecast."
+  }
+}
