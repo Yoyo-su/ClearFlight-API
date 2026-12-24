@@ -10,6 +10,7 @@ strongest (a stop or whole-airport closure +3, else a programme or a delay of
 
 import logging
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
@@ -31,6 +32,7 @@ MAX_BYTES = 2_000_000  # the feed is a few kB
 DECLARED_ENCODING = re.compile(r"""^\s*<\?xml[^>]*encoding\s*=\s*["']([^"']+)["']""")
 UTF8 = {"utf-8", "utf8", "us-ascii", "ascii"}
 ATTEMPT_KEY = "faa:nas-status:attempt"  # at most one upstream attempt per 5 min
+_local_attempt: float | None = None  # monotonic time, used only if Redis is down
 DELAY_MIN = 15  # minutes: a general arrival/departure delay counts from here
 
 STOP, PROGRAMME, DELAY, CLOSURE = "ground_stop", "delay_programme", "delay", "closure"
@@ -216,7 +218,7 @@ def status(now: datetime) -> dict | None:
 
 def may_attempt() -> bool:
     """Claim the one upstream attempt allowed per 5 minutes (successful or
-    not, across processes). If Redis is down, allow it: the cache is down too."""
+    not, across processes; per process if Redis is down)."""
     from app.services import cache
 
     try:
@@ -226,6 +228,15 @@ def may_attempt() -> bool:
             )
         )
     except redis.RedisError:
+        # Redis is down: limit this process instead (one attempt per 5 min).
+        global _local_attempt
+        now = time.monotonic()
+        if (
+            _local_attempt is not None
+            and now - _local_attempt < REFRESH.total_seconds()
+        ):
+            return False
+        _local_attempt = now
         return True
 
 

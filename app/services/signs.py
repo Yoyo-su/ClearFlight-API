@@ -115,9 +115,7 @@ def update(
         ac["last_t"] = iso(t)
         if target.id in departures and ac.get("parked_end"):
             taxi = (departures[target.id] - parse(ac["parked_end"])).total_seconds()
-            signs["taxi"].append(
-                {"id": target.id, "t": iso(t), "minutes": round(taxi / 60, 1)}
-            )
+            signs["taxi"].append({"id": target.id, "t": iso(t), "minutes": taxi / 60})
             ac.pop("parked_end", None)
     signs["polls"].append(
         {"t": iso(t), "air": sorted(air_ids)[:AIR_IDS_PER_POLL], "ground": ground}
@@ -153,15 +151,20 @@ def _ground_fix(ac: dict, target: Target, t: datetime, ctx) -> None:
         ac["stand_possible"] = speed is not None and speed < STILL_KT
     ac["last_ground"] = iso(t)
     if speed is None:
-        ac.pop("still_since", None)  # continuity broken: the spell restarts
+        # Continuity broken: the spell restarts, and a taxi under way can't
+        # be timed (§7: missing speed is not measured).
+        ac.pop("still_since", None)
+        ac.pop("parked_end", None)
         ac["stand_possible"] = False
         return
     if speed < STILL_KT:
+        if not away_from_runways(ctx.code, target.latitude, target.longitude):
+            ac.pop("still_since", None)  # holding at a runway is never parking
+            ac["stand_possible"] = False
+            return
         since = ac.setdefault("still_since", iso(t))
         needed = PARKED if ac.get("stand_possible") else PARKED_LATER
-        if t - parse(since) >= needed and away_from_runways(
-            ctx.code, target.latitude, target.longitude
-        ):
+        if t - parse(since) >= needed:
             ac["parked_end"] = iso(t)  # parked; the taxi starts after this
     else:
         if "still_since" in ac:
@@ -170,21 +173,16 @@ def _ground_fix(ac: dict, target: Target, t: datetime, ctx) -> None:
 
 
 def new_turns(t: datetime, track: float) -> dict:
-    return {
-        "ref_t": iso(t),
-        "ref_track": track,
-        "inc": [],
-        "opp": 0.0,
-        "opp_from": None,
-    }
+    return {"ref_t": iso(t), "ref_track": track, "inc": [], "opp_from": None}
 
 
 def _circling(signs: dict, ac: dict, target: Target, t: datetime, ctx) -> None:
     """Signed turn increments between consecutive qualifying fixes, kept for
     10 min; a circle is a net 360° over any span ending now."""
-    elev = ctx.elevation_ft or 0
+    elev = ctx.elevation_ft
     if (
-        target.category in LIGHT_CATEGORIES
+        elev is None  # height above the field unknown: not measured
+        or target.category in LIGHT_CATEGORIES
         or target.track_deg is None
         or target.altitude_ft - elev <= CIRCLE_MIN_AGL_FT
     ):
@@ -198,22 +196,16 @@ def _circling(signs: dict, ac: dict, target: Target, t: datetime, ctx) -> None:
     turns["ref_t"], turns["ref_track"] = iso(t), target.track_deg
     inc = turns["inc"]
     net = sum(i[1] for i in inc)
-    if d and net and (d > 0) != (net > 0):
-        if turns["opp_from"] is None:
-            turns["opp_from"] = len(inc)  # where the reversal began
-        turns["opp"] += abs(d)
-        if turns["opp"] > REVERSAL_DEG:
-            # A reversal of more than 90°: forget the turn before it, keep
-            # the reversal itself (it may become a circle the other way).
-            del inc[: turns["opp_from"]]
-            turns["opp"], turns["opp_from"] = 0.0, None
-    elif d:
-        turns["opp"], turns["opp_from"] = 0.0, None
+    if turns["opp_from"] is None and d and net and (d > 0) != (net > 0):
+        turns["opp_from"] = len(inc)  # where a reversal may begin
     inc.append([iso(t), d, target.latitude, target.longitude])
+    _reversal(turns)
     while inc and t - parse(inc[0][0]) > CIRCLE_SPAN:
         inc.pop(0)
         if turns["opp_from"] is not None:
-            turns["opp_from"] = max(0, turns["opp_from"] - 1)
+            turns["opp_from"] -= 1
+            if turns["opp_from"] <= 0:
+                turns["opp_from"] = None  # the turn before it has expired
     total = 0.0
     for k in range(len(inc) - 1, -1, -1):  # every span ending now
         total += inc[k][1]
@@ -227,6 +219,22 @@ def _circling(signs: dict, ac: dict, target: Target, t: datetime, ctx) -> None:
                 )
             ac["turns"] = new_turns(t, target.track_deg)
             return
+
+
+def _reversal(turns: dict) -> None:
+    """A net turn of more than 90° against the turn before it clears that
+    turn (the reversal is kept: it may become a circle the other way). Turning
+    back until the reversal nets to nothing ends it."""
+    k, inc = turns["opp_from"], turns["inc"]
+    if k is None:
+        return
+    before = sum(i[1] for i in inc[:k])
+    since = sum(i[1] for i in inc[k:])
+    if not before or since == 0 or (since > 0) == (before > 0):
+        turns["opp_from"] = None
+    elif abs(since) > REVERSAL_DEG:
+        del inc[:k]
+        turns["opp_from"] = None
 
 
 def _go_around(signs: dict, ac: dict, target: Target, t: datetime, ctx) -> None:

@@ -20,14 +20,15 @@ def disruption_query(code: str) -> dict:
         ConditionsError: 400 invalid code, 404 unknown airport.
     """
     airport, airport_data = resolve_airport(code)
-    now = utc_now()
     info = {
         "code": airport.code,
         "iata": airport.iata,
         "country_code": airport.country_code,
         "timezone": airport.timezone,
+        "elevation_ft": airport.elevation_ft,
     }
-    feed = faa.status(now) if airport.country_code == "US" else None
+    feed = faa.status(utc_now()) if airport.country_code == "US" else None
+    now = utc_now()  # after the FAA fetch, which may take a few seconds
     state = None
     try:
         provider = positions_service.get_provider()

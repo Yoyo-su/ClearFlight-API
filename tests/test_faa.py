@@ -289,6 +289,28 @@ class TestStatus:
         assert len(calls) == 1
 
     @pytest.mark.it(
+        "with Redis down, one process still makes at most one attempt per 5 minutes"
+    )
+    def test_attempt_cap_redis_down(self, monkeypatch):
+        import redis
+
+        class Down:
+            def set(self, *a, **k):
+                raise redis.ConnectionError()
+
+        from app.services import cache
+
+        monkeypatch.setattr(cache, "redis_client", Down())
+        monkeypatch.setattr(faa, "_local_attempt", None)
+        clock = [1000.0]
+        monkeypatch.setattr(faa.time, "monotonic", lambda: clock[0])
+        assert faa.may_attempt() and not faa.may_attempt()
+        clock[0] += 299
+        assert not faa.may_attempt()
+        clock[0] += 2
+        assert faa.may_attempt()
+
+    @pytest.mark.it(
         "a request finding another's attempt in progress returns the cached copy"
     )
     def test_concurrent(self, monkeypatch):
@@ -316,6 +338,11 @@ class TestStatus:
         monkeypatch.setattr(faa.requests, "get", get)
         now = datetime.now(timezone.utc)
         assert faa.status(now) is None
+        self.redis.delete(faa.ATTEMPT_KEY)  # a real second attempt, not the cap
         old = feed_at(now - timedelta(minutes=10))
         self.cache[faa.CACHE_KEY] = old
-        assert faa.status(now) == old
+        calls = []
+        monkeypatch.setattr(
+            faa.requests, "get", lambda *a, **k: calls.append(1) or get()
+        )
+        assert faa.status(now) == old and calls == [1]

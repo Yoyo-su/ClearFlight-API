@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.services import movements as mv
-from app.services import runways
+from app.services import runways, signs
 from app.services.positions import FeedResult, Target
 
 """
@@ -156,6 +156,26 @@ class TestCircling:
             4, 30, 10, track0=0
         )  # +270°; +90° more only if the bad fix counted
         assert run(*p)["signs"]["circles"] == []
+
+    @pytest.mark.it(
+        "a reversal interrupted by a small turn back still clears the turn before it"
+    )
+    def test_interrupted_reversal(self):
+        p = turning(0, 30, 11)  # +300°, ending on 300
+        p += [
+            poll(5.5, ac(track=240)),
+            poll(6, ac(track=250)),
+            poll(6.5, ac(track=190)),
+        ]
+        p += turning(7, 34, 6, track0=224)  # +170°: net +60° since the reversal
+        assert run(*p)["signs"]["circles"] == []
+
+    @pytest.mark.it(
+        "records no circles without a field elevation (height above it unknown)"
+    )
+    def test_no_elevation(self):
+        ctx = mv.AirportContext("HOME", 0.0, 0.0, None, (HOME,))
+        assert run(*turning(0, 30, 13), ctx=ctx)["signs"]["circles"] == []
 
     @pytest.mark.it("counts a circle the other way after a reversal")
     def test_reverse_circle(self):
@@ -327,6 +347,40 @@ class TestTaxiOut:
         p.append(poll(15, ac(alt=400, vr=1500, track=90, x_nm=0.6)))
         assert run(*p)["signs"]["taxi"] == []
 
+    @pytest.mark.it("a fix without ground speed during the taxi means no timing")
+    def test_speed_lost(self):
+        p = [poll(0)] + self.depart(1, 20)
+        p[10] = poll(5.5, ac(ground=True, gs=None, x_nm=0.5))
+        assert run(*p)["signs"]["taxi"] == []
+
+    @pytest.mark.it("a stop that began at a runway isn't parking, even if it ends away")
+    def test_stop_at_runway(self):
+        p = [poll(0)] + [
+            poll(1 + i / 2, ac(ground=True, gs=12, x_nm=0.5)) for i in range(2)
+        ]
+        p += [
+            poll(2 + i / 2, ac(ground=True, gs=2, y_nm=0.9, x_nm=0.5))
+            for i in range(29)
+        ]  # 14 min
+        p += [
+            poll(16.5 + i / 2, ac(ground=True, gs=2, y_nm=0.8, x_nm=0.5))
+            for i in range(2)
+        ]
+        p += [
+            poll(17.5 + i / 2, ac(ground=True, gs=12, y_nm=0.8, x_nm=0.5))
+            for i in range(2)
+        ]
+        p.append(poll(18.5, ac(alt=400, vr=1500, track=90, x_nm=0.6)))
+        taxi = [e["minutes"] for e in run(*p)["signs"]["taxi"]]
+        assert taxi == [pytest.approx(17.5, abs=0.6)]  # from its appearance at 1 min
+
+    @pytest.mark.it("keeps taxi minutes unrounded (24 min 58 s is under 25)")
+    def test_unrounded(self):
+        state = {"signs": signs.empty()}
+        state["signs"]["ac"]["abc123"] = {"parked_end": at(0).isoformat()}
+        signs.update(state, poll(25, ac()), CTX, False, {"abc123": at(24 + 58 / 60)})
+        assert state["signs"]["taxi"][0]["minutes"] == pytest.approx(24 + 58 / 60)
+
     @pytest.mark.it("a ground gap over 3 min means no timing")
     def test_ground_gap(self):
         p = [poll(0), poll(1, ac(ground=True, gs=12, x_nm=0.5))]
@@ -387,10 +441,31 @@ class TestGoAround:
     def test_landed(self, runway_ew):
         assert run(*self.approach(ground=True))["signs"]["go_arounds"] == []
 
-    @pytest.mark.it("isn't a go-around without a steady descent, or across a fix gap")
-    @pytest.mark.parametrize("k", [{"vr": -100}, {"gap_s": 100}])
-    def test_not_descending(self, runway_ew, k):
-        assert run(*self.approach(**k))["signs"]["go_arounds"] == []
+    @pytest.mark.it("isn't a go-around without a steady descent")
+    def test_not_descending(self, runway_ew):
+        assert run(*self.approach(vr=-100))["signs"]["go_arounds"] == []
+
+    @pytest.mark.it(
+        "isn't a go-around across an aircraft fix gap over 90 s (window unbroken)"
+    )
+    @pytest.mark.parametrize("seen_between, counted", [(True, 1), (False, 0)])
+    def test_fix_gap(self, runway_ew, seen_between, counted):
+        p = [
+            poll(0, ac(alt=1300, vr=-700, track=270, x_nm=2.5)),
+            poll(0.5, ac(alt=900, vr=-700, track=270, x_nm=1.8)),
+            poll(1, ac(alt=700, vr=-700, track=270, x_nm=1.0)),  # candidate
+            # Polls stay 50 s apart; the aircraft is missing from this one
+            # unless seen_between, so its own fixes are 100 s apart.
+            poll(
+                1 + 50 / 60,
+                ac(id="other1", alt=5000, x_nm=8),
+                *([ac(alt=1000, vr=1500, track=270, x_nm=0.0)] if seen_between else []),
+            ),
+            poll(1 + 100 / 60, ac(alt=1800, vr=1500, track=270, x_nm=-1.5)),
+        ]
+        state = run(*p)
+        assert state["windows"] == [] and state["window"] is not None
+        assert len(state["signs"]["go_arounds"]) == counted
 
     @pytest.mark.it(
         "isn't a go-around off the runway heading, or climbing away on another"
@@ -423,10 +498,15 @@ class TestGoAround:
         p.insert(3, poll(1.25, ac(alt=None, vr=0, track=270, x_nm=0.6)))
         assert run(*p)["signs"]["go_arounds"] == []
 
-    @pytest.mark.it("needs a field elevation and runway data")
-    def test_needs_data(self, runway_ew):
+    @pytest.mark.it("needs a field elevation")
+    def test_needs_elevation(self, runway_ew):
         ctx = mv.AirportContext("HOME", 0.0, 0.0, None, (HOME,))
         assert run(*self.approach(), ctx=ctx)["signs"]["go_arounds"] == []
+
+    @pytest.mark.it("needs runway data")
+    def test_needs_runways(self, monkeypatch):
+        monkeypatch.setattr(runways, "for_airport", lambda code: [])
+        assert run(*self.approach())["signs"]["go_arounds"] == []
 
     @pytest.mark.it("needs the climb within 5 minutes")
     def test_late_climb(self, runway_ew):

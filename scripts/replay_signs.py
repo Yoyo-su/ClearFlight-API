@@ -32,6 +32,7 @@ def lights(code: str, files: list[Path]) -> list[tuple]:
         "iata": airport.iata,
         "country_code": airport.country_code,
         "timezone": airport.timezone,
+        "elevation_ft": airport.elevation_ft,
     }
     events = [(fetched_at(p), p) for p in files]
     for log in {p.parent / "failures.log" for p in files}:

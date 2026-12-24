@@ -23,6 +23,7 @@ GROUND_VISIBLE_SHARE = 0.8
 
 CIRCLING_PERIOD = timedelta(minutes=20)
 CIRCLING_WATCHED = timedelta(minutes=15)
+OPEN_WITHIN = timedelta(seconds=90)  # a window is open if polled this recently
 TAXI_PERIOD = timedelta(minutes=30)
 TAXI_MIN_MEASURED = 3
 TAXI_AMBER_MIN, TAXI_RED_MIN = 25, 40
@@ -83,8 +84,10 @@ def events(state: dict, kind: str, start: datetime, end: datetime) -> list[dict]
     ]
 
 
-def circling(state, now, start, watched) -> dict:
+def circling(state, now, start, watched, elevation_ft=0) -> dict:
     period_start = max(start, now - CIRCLING_PERIOD)
+    if elevation_ft is None:
+        return sign("circling", "unknown", basis="field elevation unknown")
     if watched < CIRCLING_WATCHED or not air_visible(
         polls_between(state, period_start, now)
     ):
@@ -115,7 +118,7 @@ def taxi_out(state, now, start) -> dict:
         "present" if points else "absent",
         points,
         f"taxi-out about {round(median)} min over {len(timed)} departures in the last 30 min",
-        median_minutes=median,
+        median_minutes=round(median, 1),  # scored unrounded
         count=len(timed),
     )
 
@@ -222,10 +225,14 @@ def evaluate(
     if window is None:
         local = [sign(k, "unknown", basis="not watched now") for k in LOCAL]
         return result("grey", None, "not_watched", local + [fa], None, now)
+    if now - parse(window["to"]) >= OPEN_WITHIN:
+        # Not polled for 90 s: the window has ended (§3), whatever the store says.
+        local = [sign(k, "unknown", basis="not watched now") for k in LOCAL]
+        return result("grey", None, "not_watched", local + [fa], None, now)
     start = parse(window["from"])
     watched = now - start
     local = [
-        circling(state, now, start, watched),
+        circling(state, now, start, watched, airport["elevation_ft"]),
         taxi_out(state, now, start),
         go_arounds(state, now, start, watched),
         low_traffic(state, now, start, airport),

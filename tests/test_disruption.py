@@ -16,18 +16,21 @@ DFW = {
     "iata": "DFW",
     "country_code": "US",
     "timezone": "America/Chicago",
+    "elevation_ft": 100,
 }
 SIN = {
     "code": "WSSS",
     "iata": "SIN",
     "country_code": "SG",
     "timezone": "Asia/Singapore",
+    "elevation_ft": 100,
 }
 OTHER = {
     "code": "ZZZZ",
     "iata": None,
     "country_code": "GB",
     "timezone": "Europe/London",
+    "elevation_ft": 100,
 }
 
 
@@ -339,6 +342,21 @@ class TestLowTraffic:
         end = datetime(2026, 12, 24, 12, 30, tzinfo=UTC)
         spans = dz.daytime_minutes(start, end, ZoneInfo("America/Chicago"))
         assert spans == [(datetime(2026, 12, 24, 12, 0, tzinfo=UTC), end)]
+
+    @pytest.mark.it(
+        "is grey once the window hasn't been polled for 90 s, whatever the store says"
+    )
+    @pytest.mark.parametrize("age_s, grey", [(89, False), (90, True), (300, True)])
+    def test_window_closed(self, age_s, grey):
+        r = dz.evaluate(state(), NOW + timedelta(seconds=age_s), OTHER, None)
+        assert (r["level"] == "grey") is grey
+        if grey:
+            assert r["grey_reason"] == "not_watched" and r["window"] is None
+
+    @pytest.mark.it("circling is unknown without a field elevation")
+    def test_no_elevation(self):
+        r = dz.evaluate(state(circles=4), NOW, {**OTHER, "elevation_ft": None}, None)
+        assert by_kind(r)["circling"]["status"] == "unknown"
 
     @pytest.mark.it("splits a period into daytime spans")
     def test_daytime_minutes(self):

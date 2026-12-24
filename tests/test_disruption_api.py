@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 from unittest import mock
 
 import fakeredis
@@ -64,6 +65,17 @@ class TestEndpoint:
             "from": state()["window"]["from"].replace("+00:00", "Z"),
             "watched_minutes": 60,
         }
+
+    @pytest.mark.it(
+        "reads the window after the FAA fetch, so a slow fetch can't extend it"
+    )
+    def test_clock_after_fetch(self, store, faa_feed):
+        save(store, "KJFK", state(movements=30, now=NOW - timedelta(seconds=88)))
+        with mock.patch.object(cache, "redis_client", store), mock.patch(
+            "app.api.disruption.utc_now", side_effect=[NOW, NOW + timedelta(seconds=5)]
+        ):
+            body = TestClient(app).get("/v1/airports/KJFK/disruption").json()
+        assert body["level"] == "grey" and body["grey_reason"] == "not_watched"
 
     @pytest.mark.it("doesn't fetch the FAA feed outside the US")
     def test_non_us(self, store, faa_feed):

@@ -152,3 +152,11 @@ Round 2 report: `~/codex-reviews/ClearFlight-API-cf012-critique-r2-20261224T1213
   - a 5-min stop counts as parking only if the aircraft was still when its ground track began (otherwise 15 min);
   - at most one FAA fetch attempt per 5 min (failures and concurrent requests included); non-UTF-8 documents are refused;
   - daytime spans start on whole minutes; closures return their start and end; per-aircraft state is dropped 15 min after the aircraft was last seen.
+- **Code review r2** (`~/codex-reviews/ClearFlight-API-cf012-build-r2-20261224T142544Z.md`; 0 High, 6 Medium plus 2 partly fixed, all accepted):
+  - a ground fix without speed ends a taxi timing; a still fix within 0.15 nm of a runway restarts the parking spell;
+  - taxi minutes are scored unrounded (rounded only for display);
+  - a reversal is the net turn since it began, so a small turn back doesn't hide it;
+  - the light reads the clock after the FAA fetch, and a window last polled 90 s or more ago is grey;
+  - circling is not measured (unknown) without a field elevation;
+  - with Redis down, each process still fetches the FAA feed at most once per 5 min;
+  - three tests that passed for the wrong reason were rewritten.
