@@ -267,3 +267,70 @@ def write_snapshot(
         for temp_path in temp_paths:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
+
+
+# --- Runways (CF-012 design r3 §3: taxi-out "parked" and go-around alignment) ---
+
+OURAIRPORTS_RUNWAYS_URL = (
+    "https://davidmegginson.github.io/ourairports-data/runways.csv"
+)
+RUNWAY_FIELDS = ["code", "le_ident", "he_ident", "le_lat", "le_lon", "he_lat", "he_lon"]
+MIN_RUNWAY_AIRPORTS = 1000  # a snapshot with fewer airports is rejected
+
+
+def build_runway_rows(
+    runway_rows: Iterable[dict], airport_rows: Iterable[dict], codes: set[str]
+) -> list[dict]:
+    """Open runways with both ends located, for catalogue airports.
+
+    Runways link to OurAirports airports by `airport_ref` (its id); the
+    catalogue code is that airport's ICAO code, else its IATA code (as in
+    build_snapshot_rows).
+    """
+    code_by_id = {}
+    for row in airport_rows:
+        code = (row.get("icao_code") or "").strip().upper() or (
+            row.get("iata_code") or ""
+        ).strip().upper()
+        if code in codes:
+            code_by_id[row["id"]] = code
+    rows = []
+    for row in runway_rows:
+        code = code_by_id.get(row.get("airport_ref", ""))
+        if code is None or row.get("closed") == "1":
+            continue
+        try:
+            ends = [
+                float(row[k])
+                for k in (
+                    "le_latitude_deg",
+                    "le_longitude_deg",
+                    "he_latitude_deg",
+                    "he_longitude_deg",
+                )
+            ]
+        except (KeyError, ValueError):
+            continue  # an end without a position: unusable
+        if not (-90 <= ends[0] <= 90 and -90 <= ends[2] <= 90):
+            continue
+        rows.append(
+            {
+                "code": code,
+                "le_ident": row.get("le_ident", "").strip(),
+                "he_ident": row.get("he_ident", "").strip(),
+                "le_lat": f"{ends[0]:.6f}",
+                "le_lon": f"{ends[1]:.6f}",
+                "he_lat": f"{ends[2]:.6f}",
+                "he_lon": f"{ends[3]:.6f}",
+            }
+        )
+    rows.sort(key=lambda r: (r["code"], r["le_ident"]))
+    return rows
+
+
+def validate_runways(rows: list[dict]) -> None:
+    airports = {r["code"] for r in rows}
+    if len(airports) < MIN_RUNWAY_AIRPORTS:
+        raise SnapshotValidationError(
+            f"runways for only {len(airports)} airports (minimum {MIN_RUNWAY_AIRPORTS})"
+        )
