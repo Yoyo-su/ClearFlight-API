@@ -231,8 +231,19 @@ class TestSigns:
         ]
         assert s["status"] == "unknown"
 
-    @pytest.mark.it("go-arounds are shown but not scored yet (owner decision §8.3)")
-    def test_go_arounds(self):
+    @pytest.mark.it(
+        "2+ go-arounds in the last 30 min score +1 (hand review passed, §8.3)"
+    )
+    @pytest.mark.parametrize("n, status, points", [(1, "absent", 0), (2, "present", 1)])
+    def test_go_arounds(self, n, status, points):
+        s = by_kind(dz.evaluate(state(go_arounds=n), NOW, OTHER, None))["go_arounds"]
+        assert (s["status"], s["points"], s["scored"]) == (status, points, True)
+
+    @pytest.mark.it(
+        "unscored go-arounds would be shown but neither score nor count as a measurement"
+    )
+    def test_go_arounds_unscored(self, monkeypatch):
+        monkeypatch.setattr(dz, "GO_AROUNDS_SCORED", False)
         r = dz.evaluate(state(go_arounds=3), NOW, OTHER, None)
         s = by_kind(r)["go_arounds"]
         assert (s["status"], s["points"], s["scored"], r["level"]) == (
@@ -241,13 +252,8 @@ class TestSigns:
             False,
             "green",
         )
-
-    @pytest.mark.it("unscored go-arounds alone never make the light green")
-    def test_go_arounds_not_measurement(self, monkeypatch):
-        st = state(air=6)
-        # Only go-arounds measurable: circling needs 15 min, but go-arounds 25.
         monkeypatch.setattr(dz, "circling", lambda *a: dz.sign("circling", "unknown"))
-        assert dz.evaluate(st, NOW, OTHER, None)["level"] == "grey"
+        assert dz.evaluate(state(), NOW, OTHER, None)["level"] == "grey"
 
     @pytest.mark.it(
         "FAA: one item scores, the strongest; non-US is not applicable; stale is unknown"
