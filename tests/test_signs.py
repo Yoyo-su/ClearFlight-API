@@ -145,6 +145,30 @@ class TestCircling:
         p = turning(0, 13, 29, every_s=30)  # 364° over 14 min
         assert run(*p)["signs"]["circles"] == []
 
+    @pytest.mark.it(
+        "a fix without altitude, or a low fix, breaks the turn (its track isn't used)"
+    )
+    @pytest.mark.parametrize("bad", [{"alt": None}, {"alt": 1500}])
+    def test_bad_fix_breaks(self, bad):
+        p = turning(0, 30, 7)  # +180°
+        p += [poll(3.5, ac(track=270, **bad))]  # 90° on from the last good track
+        p += turning(
+            4, 30, 10, track0=0
+        )  # +270°; +90° more only if the bad fix counted
+        assert run(*p)["signs"]["circles"] == []
+
+    @pytest.mark.it("counts a circle the other way after a reversal")
+    def test_reverse_circle(self):
+        p = turning(0, 30, 11)  # +300°
+        p += turning(5.5, -60, 6, track0=240)  # six turns of -60°: exactly -360°
+        assert len(run(*p)["signs"]["circles"]) == 1
+
+    @pytest.mark.it("counts a full turn after a small opposite turn within 10 min")
+    def test_opposite_prefix(self):
+        p = turning(0, -30, 2)  # -30°
+        p += turning(1, 30, 13, track0=330)  # +30° ... +360°
+        assert len(run(*p)["signs"]["circles"]) == 1
+
     @pytest.mark.it("ignores light aircraft")
     def test_light(self):
         assert run(*turning(0, 30, 13, category="A1"))["signs"]["circles"] == []
@@ -162,8 +186,22 @@ class TestCircling:
         assert run(*p)["signs"]["circles"] == []
 
 
+@pytest.fixture
+def runway_north(monkeypatch):
+    """One east-west runway 1 nm north of HOME: taxiing at y=0 is away from it."""
+    monkeypatch.setattr(
+        runways,
+        "for_airport",
+        lambda code: [((1 * NM, -1 * NM), (1 * NM, 1 * NM))] if code == "HOME" else [],
+    )
+
+
 @pytest.mark.describe("Taxi-out")
 class TestTaxiOut:
+    @pytest.fixture(autouse=True)
+    def runway(self, runway_north):
+        pass
+
     def depart(self, start: float, minutes: float, **k):
         """Appears on the ground at `start` (moving), taxis, then takes off."""
         p = [
@@ -254,6 +292,41 @@ class TestTaxiOut:
         p.append(poll(11.5, ac(alt=400, vr=1500, track=90, x_nm=0.6)))
         assert [e["minutes"] for e in run(*p)["signs"]["taxi"]] == [10.0]
 
+    @pytest.mark.it(
+        "never times a taxi-out without runway data (can't tell a queue from a stand)"
+    )
+    def test_no_runway_data(self, monkeypatch):
+        monkeypatch.setattr(runways, "for_airport", lambda code: [])
+        assert run(poll(0), *self.depart(1, 20))["signs"]["taxi"] == []
+
+    @pytest.mark.it(
+        "an aircraft already taxiing when the watch began needs a 15-min stop to be parked"
+    )
+    def test_moving_at_start(self):
+        p = [poll(i / 2, ac(ground=True, gs=12, x_nm=0.5)) for i in range(4)]
+        p += [
+            poll(2 + i / 2, ac(ground=True, gs=0, x_nm=0.5)) for i in range(13)
+        ]  # 6 min still
+        p += [poll(8.5 + i / 2, ac(ground=True, gs=12, x_nm=0.5)) for i in range(4)]
+        p.append(poll(10.5, ac(alt=400, vr=1500, track=90, x_nm=0.6)))
+        assert run(*p)["signs"]["taxi"] == []
+
+    @pytest.mark.it(
+        "after a ground gap, an aircraft seen moving again needs a 15-min stop"
+    )
+    def test_moving_after_gap(self):
+        p = [poll(0)] + [
+            poll(1 + i / 2, ac(ground=True, gs=0, x_nm=0.5)) for i in range(2)
+        ]
+        p += [poll(1.5 + i / 2) for i in range(1, 8)]  # 3.5 min not seen
+        p += [poll(5.5 + i / 2, ac(ground=True, gs=12, x_nm=0.5)) for i in range(2)]
+        p += [
+            poll(6.5 + i / 2, ac(ground=True, gs=0, x_nm=0.5)) for i in range(13)
+        ]  # 6 min still
+        p += [poll(13 + i / 2, ac(ground=True, gs=12, x_nm=0.5)) for i in range(4)]
+        p.append(poll(15, ac(alt=400, vr=1500, track=90, x_nm=0.6)))
+        assert run(*p)["signs"]["taxi"] == []
+
     @pytest.mark.it("a ground gap over 3 min means no timing")
     def test_ground_gap(self):
         p = [poll(0), poll(1, ac(ground=True, gs=12, x_nm=0.5))]
@@ -328,6 +401,28 @@ class TestGoAround:
     def test_alignment(self, runway_ew, k):
         assert run(*self.approach(**k))["signs"]["go_arounds"] == []
 
+    @pytest.mark.it(
+        "judges the climb against the runway heading, not the approach track"
+    )
+    @pytest.mark.parametrize(
+        "track, climb, counted", [(245, 295, True), (295, 320, False)]
+    )
+    def test_runway_reference(self, runway_ew, track, climb, counted):
+        assert (
+            len(
+                run(*self.approach(track=track, climb_track=climb))["signs"][
+                    "go_arounds"
+                ]
+            )
+            == 1
+        ) is counted
+
+    @pytest.mark.it("isn't a go-around across a fix without altitude")
+    def test_no_altitude(self, runway_ew):
+        p = self.approach()
+        p.insert(3, poll(1.25, ac(alt=None, vr=0, track=270, x_nm=0.6)))
+        assert run(*p)["signs"]["go_arounds"] == []
+
     @pytest.mark.it("needs a field elevation and runway data")
     def test_needs_data(self, runway_ew):
         ctx = mv.AirportContext("HOME", 0.0, 0.0, None, (HOME,))
@@ -354,6 +449,13 @@ class TestPolls:
             "air": ["a0", "a1", "a2", "a3", "a4"],
             "ground": 1,
         }
+
+    @pytest.mark.it("forgets an aircraft's working state 15 min after it was last seen")
+    def test_forget(self):
+        state = run(poll(0, ac()), poll(0.5))
+        assert "abc123" in state["signs"]["ac"]
+        state = run(*[poll(1 + i / 2) for i in range(29)], state=state)  # to 15 min
+        assert "abc123" not in state["signs"]["ac"]
 
     @pytest.mark.it("keeps polls and events for 1 hour")
     def test_trim(self):

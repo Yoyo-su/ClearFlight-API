@@ -13,6 +13,7 @@ import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
+import redis
 import requests
 
 from app.core.config import settings
@@ -27,6 +28,9 @@ REFRESH = timedelta(minutes=5)
 STALE = timedelta(minutes=15)  # an older feed makes the FAA sign unknown
 CACHE_TTL_S = int(STALE.total_seconds())
 MAX_BYTES = 2_000_000  # the feed is a few kB
+DECLARED_ENCODING = re.compile(r"""^\s*<\?xml[^>]*encoding\s*=\s*["']([^"']+)["']""")
+UTF8 = {"utf-8", "utf8", "us-ascii", "ascii"}
+ATTEMPT_KEY = "faa:nas-status:attempt"  # at most one upstream attempt per 5 min
 DELAY_MIN = 15  # minutes: a general arrival/departure delay counts from here
 
 STOP, PROGRAMME, DELAY, CLOSURE = "ground_stop", "delay_programme", "delay", "closure"
@@ -91,7 +95,14 @@ def parse(xml: str | bytes) -> dict:
     raw = xml.encode() if isinstance(xml, str) else xml
     if len(raw) > MAX_BYTES:
         raise FaaError("too_large")
-    if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+    try:
+        decoded = raw.decode("utf-8")  # UTF-16 and other encodings are refused
+    except UnicodeDecodeError as e:
+        raise FaaError("not_utf8") from e
+    declared = DECLARED_ENCODING.search(decoded[:200])
+    if "\x00" in decoded or (declared and declared.group(1).lower() not in UTF8):
+        raise FaaError("not_utf8")
+    if "<!DOCTYPE" in decoded.upper() or "<!ENTITY" in decoded.upper():
         # No DTD, so no entity expansion or external entities (XML bombs);
         # the FAA feed declares none.
         raise FaaError("declarations_refused")
@@ -192,6 +203,8 @@ def status(now: datetime) -> dict | None:
     cached = check_cache(CACHE_KEY)
     if cached and now - datetime.fromisoformat(cached["fetched_at"]) < REFRESH:
         return cached
+    if not may_attempt():
+        return cached  # another request is fetching, or one failed recently
     try:
         feed = fetch()
     except FaaError as e:
@@ -199,6 +212,21 @@ def status(now: datetime) -> dict | None:
         return cached
     cache_response(CACHE_KEY, feed, CACHE_TTL_S)
     return feed
+
+
+def may_attempt() -> bool:
+    """Claim the one upstream attempt allowed per 5 minutes (successful or
+    not, across processes). If Redis is down, allow it: the cache is down too."""
+    from app.services import cache
+
+    try:
+        return bool(
+            cache.redis_client.set(
+                ATTEMPT_KEY, "1", nx=True, ex=int(REFRESH.total_seconds())
+            )
+        )
+    except redis.RedisError:
+        return True
 
 
 def strongest(feed: dict | None, faa_code: str | None, now: datetime) -> dict:

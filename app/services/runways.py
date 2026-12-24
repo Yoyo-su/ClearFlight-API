@@ -74,3 +74,13 @@ def aligned(code: str, track: float | None, within: float = 30.0) -> bool:
     return track is not None and any(
         angle_diff(track, h) <= within for h in headings(code)
     )
+
+
+def nearest_heading(
+    code: str, track: float | None, within: float = 30.0
+) -> float | None:
+    """The runway direction closest to `track`, if within `within` degrees."""
+    if track is None:
+        return None
+    best = min(headings(code), key=lambda h: angle_diff(track, h), default=None)
+    return best if best is not None and angle_diff(track, best) <= within else None

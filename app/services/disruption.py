@@ -146,7 +146,8 @@ def daytime_minutes(start: datetime, end: datetime, tz: ZoneInfo) -> list[tuple]
     """The parts of [start, end] between 06:00 and 23:00 local, minute by minute."""
     spans, t = [], start
     while t < end:
-        nxt = min(end, t + timedelta(minutes=1))
+        # Step on whole minutes, so a span starts exactly at 06:00 local.
+        nxt = min(end, t.replace(second=0, microsecond=0) + timedelta(minutes=1))
         if DAY_START <= t.astimezone(tz).hour < DAY_END:
             if spans and spans[-1][1] == t:
                 spans[-1] = (spans[-1][0], nxt)

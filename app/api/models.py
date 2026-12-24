@@ -308,6 +308,8 @@ class FaaItem(BaseModel):
     kind: Literal["ground_stop", "delay_programme", "delay", "closure"]
     reason: str
     detail: str
+    start: datetime | None = None  # closures only: when it applies
+    end: datetime | None = None
     fetched_at: datetime
 
 

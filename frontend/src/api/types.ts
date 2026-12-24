@@ -389,6 +389,8 @@ export const DisruptionResponseSchema = refine(
         kind: literal("ground_stop", "delay_programme", "delay", "closure"),
         reason: str,
         detail: str,
+        start: nullable(datetime),
+        end: nullable(datetime),
         fetched_at: datetime,
       }),
     ),

@@ -143,3 +143,12 @@ Round 2 report: `~/codex-reviews/ClearFlight-API-cf012-critique-r2-20261224T1213
 - **Go-arounds scored (§8.3):** the hand review of every candidate on the kept recordings passed (3 of 3 real, 0.3 per 100 arrivals); see `docs/validation/2026-12-25-cf012-replay.md`.
 - **XML parsing:** the FAA feed is refused if it declares a DTD or entities, or is over 2 MB, before it is parsed (bandit B314).
 - **Golden replays** run on the local recordings with `scripts/replay_signs.py` (results in `docs/validation/2026-12-25-cf012-replay.md`), not in CI: the recordings aren't committed.
+- **Code review r1** (`~/codex-reviews/ClearFlight-API-cf012-build-r1-20261224T141430Z.md`; 3 High, 7 Medium, 3 Low, all accepted):
+  - the UI greys out a light that couldn't be refreshed or whose reading is over 90 s old;
+  - no taxi-out is timed at an airport without runway data;
+  - a fix without altitude (or below 2,000 ft) breaks a turn and a go-around candidate, and its track is never used;
+  - circles are found over any span ending now, and a reversal keeps its own turn;
+  - a go-around's climb is judged against the runway heading matched on the approach;
+  - a 5-min stop counts as parking only if the aircraft was still when its ground track began (otherwise 15 min);
+  - at most one FAA fetch attempt per 5 min (failures and concurrent requests included); non-UTF-8 documents are refused;
+  - daytime spans start on whole minutes; closures return their start and end; per-aircraft state is dropped 15 min after the aircraft was last seen.

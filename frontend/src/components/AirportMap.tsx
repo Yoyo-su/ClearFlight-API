@@ -469,6 +469,11 @@ export function AirportMap({
       <DelayLight
         data={delay.state.data}
         failed={delay.state.failure !== null}
+        stale={
+          delay.state.refreshFailed ||
+          (delay.state.data !== null &&
+            now.getTime() - Date.parse(delay.state.data.as_of) > LIGHT_STALE_MS)
+        }
       />
       <MovementsList
         data={movesData}
@@ -507,6 +512,7 @@ function movementWhen(
 }
 
 /** Recent departures and arrivals detected while this airport's live map was open (CF-011). */
+const LIGHT_STALE_MS = 90_000; // three missed 30-s refreshes
 const LIGHT_TEXT = {
   green: "No signs of delays",
   amber: "Some signs of delays",
@@ -527,10 +533,26 @@ const FAA_KIND = {
 function DelayLight({
   data,
   failed,
+  stale,
 }: {
   data: DisruptionResponse | null;
   failed: boolean;
+  stale: boolean;
 }) {
+  if (data && stale)
+    // A light that couldn't be refreshed says nothing about now: never keep
+    // showing an old green, amber or red.
+    return (
+      <section className="delay-light" aria-labelledby="delay-light-title">
+        <h3 id="delay-light-title" className="delay-light-head">
+          <span className="delay-dot delay-grey" aria-hidden="true" />
+          <span>Delay light out of date</span>
+        </h3>
+        <p className="muted small">
+          It couldn&apos;t be refreshed, so it isn&apos;t shown.
+        </p>
+      </section>
+    );
   if (!data)
     return (
       <p className="muted small" role="status">

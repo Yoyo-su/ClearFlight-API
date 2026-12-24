@@ -527,6 +527,34 @@ describe("live map: delay light (CF-012)", () => {
     );
   });
 
+  it("stops showing an old light when refreshes fail", async () => {
+    const replies: Route[] = [fixture("disruption-rksi-green")];
+    layers.disruption = () => replies.shift() ?? "network";
+    await renderMap();
+    await setOnScreen(true);
+    await settle();
+    expect(light()).toHaveAccessibleName(/^No signs of delays/);
+    await settle(60_000);
+    expect(
+      within(section()).getByRole("region", {
+        name: "Delay light out of date",
+      }),
+    ).toBeInTheDocument();
+    expect(within(section()).queryByText(/No signs of delays/)).toBeNull();
+  });
+
+  it("stops showing a light whose reading is over 90 s old", async () => {
+    layers.disruption = () => fixture("disruption-rksi-green");
+    await renderMap();
+    await setOnScreen(true);
+    await settle(95_000); // refreshes succeed but keep the old as_of
+    expect(
+      within(section()).getByRole("region", {
+        name: "Delay light out of date",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("never says it predicts delays", async () => {
     await show("disruption-kjfk-red");
     expect(within(section()).queryByText(/predict/i)).toBeNull();

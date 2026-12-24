@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import fakeredis
 import pytest
 import requests
 
@@ -151,6 +152,26 @@ class TestParse:
         with pytest.raises(faa.FaaError):
             faa.parse(xml)
 
+    @pytest.mark.it("refuses documents that aren't UTF-8 (where a DTD could hide)")
+    @pytest.mark.parametrize(
+        "xml",
+        [
+            '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x><AIRPORT_STATUS_INFORMATION/>'.encode(
+                "utf-16"
+            ),
+            b'<?xml version="1.0" encoding="UTF-7"?><AIRPORT_STATUS_INFORMATION>+ADw-!DOCTYPE</AIRPORT_STATUS_INFORMATION>',
+            b"<AIRPORT_STATUS_INFORMATION>\xff\xfe</AIRPORT_STATUS_INFORMATION>",
+        ],
+    )
+    def test_not_utf8(self, xml):
+        with pytest.raises(faa.FaaError):
+            faa.parse(xml)
+
+    @pytest.mark.it("accepts a declared UTF-8 document")
+    def test_utf8_declared(self):
+        xml = b'<?xml version="1.0" encoding="UTF-8"?>' + LIVE.read_bytes()
+        assert faa.parse(xml)["items"]
+
     @pytest.mark.it("rejects a document that isn't the status feed")
     @pytest.mark.parametrize("xml", ["<html>", "<other/>"])
     def test_unreadable(self, xml):
@@ -226,6 +247,10 @@ class Response:
 class TestStatus:
     @pytest.fixture(autouse=True)
     def store(self, monkeypatch):
+        from app.services import cache
+
+        self.redis = fakeredis.FakeStrictRedis(decode_responses=True)
+        monkeypatch.setattr(cache, "redis_client", self.redis)
         self.cache = {}
         monkeypatch.setattr(faa, "check_cache", lambda k: self.cache.get(k))
         monkeypatch.setattr(
@@ -243,8 +268,38 @@ class TestStatus:
         now = datetime.now(timezone.utc)
         assert faa.status(now)["items"]
         assert faa.status(now + timedelta(minutes=4))["items"] and len(calls) == 1
+        self.redis.delete(faa.ATTEMPT_KEY)  # the 5-min attempt claim has expired
         faa.status(now + timedelta(minutes=5, seconds=1))
         assert len(calls) == 2
+
+    @pytest.mark.it(
+        "makes at most one upstream attempt per 5 minutes, even when it fails"
+    )
+    def test_attempt_cap(self, monkeypatch):
+        calls = []
+
+        def get(*a, **k):
+            calls.append(1)
+            raise requests.Timeout()
+
+        monkeypatch.setattr(faa.requests, "get", get)
+        now = datetime.now(timezone.utc)
+        for minutes in (0, 1, 2, 4):
+            assert faa.status(now + timedelta(minutes=minutes)) is None
+        assert len(calls) == 1
+
+    @pytest.mark.it(
+        "a request finding another's attempt in progress returns the cached copy"
+    )
+    def test_concurrent(self, monkeypatch):
+        monkeypatch.setattr(
+            faa.requests, "get", lambda *a, **k: pytest.fail("fetched twice")
+        )
+        self.redis.set(faa.ATTEMPT_KEY, "1")
+        now = datetime.now(timezone.utc)
+        old = feed_at(now - timedelta(minutes=6))
+        self.cache[faa.CACHE_KEY] = old
+        assert faa.status(now) == old
 
     @pytest.mark.it(
         "keeps the cached copy when a refresh fails, and None with nothing cached"

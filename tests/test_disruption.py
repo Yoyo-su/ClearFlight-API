@@ -329,6 +329,17 @@ class TestLowTraffic:
         monkeypatch.setattr(dz, "typical_traffic", lambda: {})
         assert self.sign(movements=0)["status"] == "unknown"
 
+    @pytest.mark.it(
+        "starts the daytime span exactly at 06:00 local, whatever the seconds"
+    )
+    def test_daytime_seconds(self):
+        from zoneinfo import ZoneInfo
+
+        start = datetime(2026, 12, 24, 11, 45, 45, tzinfo=UTC)  # 05:45:45 CST
+        end = datetime(2026, 12, 24, 12, 30, tzinfo=UTC)
+        spans = dz.daytime_minutes(start, end, ZoneInfo("America/Chicago"))
+        assert spans == [(datetime(2026, 12, 24, 12, 0, tzinfo=UTC), end)]
+
     @pytest.mark.it("splits a period into daytime spans")
     def test_daytime_minutes(self):
         from zoneinfo import ZoneInfo
