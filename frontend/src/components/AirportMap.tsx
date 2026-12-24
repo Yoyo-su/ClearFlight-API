@@ -480,6 +480,17 @@ const ENDED_BY: Record<string, string> = {
   state_lost: "lost state",
 };
 
+/** An estimated movement bridged across a gap shows its whole range (D-019). */
+function movementWhen(
+  m: { method: string; time_from: string; time_to: string },
+  timeZone: string | null,
+): string {
+  const span = Date.parse(m.time_to) - Date.parse(m.time_from);
+  if (m.method === "inferred" && span > 2 * 60_000)
+    return `between ${movementTime(m.time_from, timeZone)} and ${movementTime(m.time_to, timeZone)}`;
+  return movementTime(m.time_to, timeZone);
+}
+
 /** Recent departures and arrivals detected while this airport's live map was open (CF-011). */
 function MovementsList({
   data,
@@ -541,7 +552,7 @@ function MovementsList({
           ) : (
             rows.map((m) => (
               <tr key={`${m.id}-${m.kind}-${m.time_to}`}>
-                <td>{movementTime(m.time_to, timeZone)}</td>
+                <td>{movementWhen(m, timeZone)}</td>
                 <td>{m.kind === "departure" ? "Departure" : "Arrival"}</td>
                 <th scope="row">
                   {m.callsign ?? `${m.id.toUpperCase()} (no callsign)`}
@@ -559,7 +570,8 @@ function MovementsList({
       {data && data.data_status === "available" && (
         <p className="muted small map-note">
           Watched {watchedText || "not yet"}. Movements outside these times
-          aren't known.{modeText}
+          aren't known, though an estimated one can span a gap of up to 10
+          minutes.{modeText}
         </p>
       )}
       {data && <p className="muted small map-note">{data.disclaimer}</p>}

@@ -36,8 +36,8 @@ LOW_TRAFFIC_NM, LOW_TRAFFIC_AGL_FT = 2.0, 1500  # coverage mode's evidence only 
 INFER_RATE_FPM = 200  # inferred: climbing/descending faster than this (V3)
 ABSENT_POLLS = 2  # inferred arrival: absent from this many usable polls (V3)
 GAP_INFER = timedelta(
-    seconds=120
-)  # ground/air fixes across missed polls: inferred (§3, 2026-11-16)
+    minutes=10
+)  # ground/air fixes across missed or failed polls: inferred (§3, D-019)
 HELICOPTER = "A7"  # excluded (V6)
 
 
@@ -124,8 +124,12 @@ def end_window(state: dict, reason: str) -> None:
             {"from": window["from"], "to": window["to"], "ended_by": reason}
         )
         state["window"] = None
-    state["aircraft"] = {}  # no transition or inference across a break
+    # Aircraft are remembered across a break (until AIRCRAFT_TTL), so a ground
+    # and an airborne fix either side of it still give an inferred movement
+    # (D-019); "observed" never spans a break, and pending arrivals are dropped.
     state["pending"] = {}
+    if reason == "state_lost":
+        state["aircraft"] = {}  # the stored state can't be trusted: forget all
 
 
 def record_failure(state: dict, reason: str) -> dict:
@@ -193,9 +197,10 @@ def recently_observed(state: dict, target_id: str, t: datetime) -> bool:
     return last is not None and t - parse(last) < DEDUPE
 
 
-def recently_withdrawn(state: dict, target_id: str, t: datetime) -> bool:
-    last = state["recent"].get(target_id, {}).get("withdrawn")
-    return last is not None and t - parse(last) < REAPPEAR
+def airborne_callsign(prev: dict) -> str | None:
+    """The earlier sighting's callsign, only if it was airborne: on the ground an
+    aircraft may still send its previous flight's callsign (D-019)."""
+    return prev["callsign"] if prev["state"] == "airborne" else None
 
 
 def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
@@ -217,6 +222,11 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
     state["last_poll"] = iso(t)
     cov = bucket(state, t)
     cov["polls"] += 1
+    # Forget aircraft before using them (failed polls don't trim). With today's
+    # limits this changes no result; it keeps the 15-minute promise if they change.
+    state["aircraft"] = {
+        k: v for k, v in state["aircraft"].items() if t - parse(v["t"]) < AIRCRAFT_TTL
+    }
 
     seen = set()
     for target in result.targets:
@@ -262,7 +272,7 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
         consecutive = (
             prev is not None
             and prev.get("seen", prev["t"]) == previous_poll
-            and t - parse(prev["t"]) <= MAX_POLL_GAP
+            and timedelta(0) < t - parse(prev["t"]) <= MAX_POLL_GAP
         )
 
         # A reappearance within 10 min withdraws an inferred arrival (go-around, coverage drop).
@@ -278,7 +288,7 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
                     "departure",
                     "observed",
                     target.id,
-                    target.callsign,
+                    target.callsign or airborne_callsign(prev),
                     prev,
                     parse(prev["t"]),
                     t,
@@ -292,7 +302,7 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
                     "arrival",
                     "observed",
                     target.id,
-                    target.callsign,
+                    target.callsign or airborne_callsign(prev),
                     fix,
                     parse(prev["t"]),
                     t,
@@ -302,11 +312,11 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
             prev is not None
             and not consecutive
             and {prev["state"], status} == {"ground", "airborne"}
-            and t - parse(prev["t"]) <= GAP_INFER
+            and timedelta(0) < t - parse(prev["t"]) <= GAP_INFER
         ):
-            # Lost for a poll or more low over the runway (common at weak-
-            # coverage airports), then seen on the other side of the change
-            # in the same window: inferred, attributed at the ground fix.
+            # Lost for up to 10 min (weak low coverage, or failed polls), then
+            # seen on the other side of the change: inferred, attributed at the
+            # ground fix (D-019).
             kind = "departure" if status == "airborne" else "arrival"
             ground = prev if kind == "departure" else fix
             if attribute(ground["lat"], ground["lon"], ctx, ATTRIBUTION_NM) == ctx.code:
@@ -316,7 +326,8 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
                     kind,
                     "inferred",
                     target.id,
-                    target.callsign,
+                    target.callsign
+                    or airborne_callsign(prev),  # either sighting (D-019)
                     ground,
                     parse(prev["t"]),
                     t,
@@ -328,7 +339,6 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
             and (fix["vr"] or 0) > INFER_RATE_FPM
             and low_and_close(fix, ctx, DEPARTURE_NM, DEPARTURE_AGL_FT)
             and not recently_observed(state, target.id, t)
-            and not recently_withdrawn(state, target.id, t)
         ):
             add_movement(
                 state,
@@ -393,6 +403,13 @@ def fill_callsign(state: dict, target_id: str, callsign: str, t: datetime) -> No
             m["callsign"] = callsign
 
 
+def seen_on_ground_since(state: dict, target_id: str, when: str) -> bool:
+    """A ground fix at or after an inferred arrival is evidence it landed: a
+    touch-and-go or a quick turnaround, not a go-around (D-019)."""
+    ground = state["recent"].get(target_id, {}).get("ground")
+    return ground is not None and parse(ground) >= parse(when)
+
+
 def withdraw_reappeared(state: dict, target_id: str, t: datetime) -> None:
     for m in list(state["movements"]):
         if (
@@ -400,13 +417,10 @@ def withdraw_reappeared(state: dict, target_id: str, t: datetime) -> None:
             and m["method"] == "inferred"
             and m["kind"] == "arrival"
             and t - parse(m["time_to"]) < REAPPEAR
+            and not seen_on_ground_since(state, target_id, m["time_to"])
         ):
             state["movements"].remove(m)
-            recent = state["recent"].setdefault(target_id, {})
-            recent.pop("arrival", None)
-            # A go-around, not a take-off: no first-seen departure for REAPPEAR,
-            # even if a window break makes the aircraft look new.
-            recent["withdrawn"] = iso(t)
+            state["recent"].get(target_id, {}).pop("arrival", None)
 
 
 def trim(state: dict, now: datetime) -> None:

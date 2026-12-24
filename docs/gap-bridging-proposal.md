@@ -1,6 +1,6 @@
 # Proposal: bridging longer gaps between ground and air
 
-**Status:** draft for the owner, 2026-12-24. Nothing is implemented. It would amend [cf-011-design.md](cf-011-design.md) §3 ("Across a short gap") and §4 (window breaks).
+**Status:** approved by the owner 2026-12-24 (D-019), and built with changes from the design critique (see D-019). It would amend [cf-011-design.md](cf-011-design.md) §3 ("Across a short gap") and §4 (window breaks).
 **Why:** at KSFO and KDFW most missed movements were planes seen on the ground and in the air with no transition recorded ([results](validation/2026-12-23-ksfo-kdfw-p5.md); see its correction).
 
 ## Proposed changes

@@ -320,7 +320,7 @@ test("the live map loads on scroll, lists the same data and is accessible (CF-01
   await expect(map.getByText(/Map tiles from OpenFreeMap/)).toBeVisible();
   // CF-011: the movements list shares the map's on-screen gate.
   const movements = page.getByRole("table", { name: /Recent movements/ });
-  await expect(movements.getByRole("row")).toHaveCount(14);
+  await expect(movements.getByRole("row")).toHaveCount(20);
   await expect(movements).toContainText(
     "Estimated (the moment itself wasn't seen)",
   );

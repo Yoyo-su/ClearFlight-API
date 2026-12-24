@@ -32,6 +32,24 @@
       {
         "kind": "departure",
         "method": "inferred",
+        "id": "71bd07",
+        "callsign": null,
+        "time_from": "2026-10-30T07:48:25.500000Z",
+        "time_to": "2026-10-30T07:54:03.003000Z",
+        "distance_nm": 0.9
+      },
+      {
+        "kind": "departure",
+        "method": "inferred",
+        "id": "71c044",
+        "callsign": "KAL9313",
+        "time_from": "2026-10-30T07:42:47.002000Z",
+        "time_to": "2026-10-30T07:52:31.501000Z",
+        "distance_nm": 0.9
+      },
+      {
+        "kind": "departure",
+        "method": "inferred",
         "id": "71c050",
         "callsign": "JJA1393",
         "time_from": "2026-10-30T07:50:59.004000Z",
@@ -84,12 +102,30 @@
         "distance_nm": 1.5
       },
       {
+        "kind": "departure",
+        "method": "inferred",
+        "id": "789290",
+        "callsign": "CPA453",
+        "time_from": "2026-10-30T07:42:16.500000Z",
+        "time_to": "2026-10-30T07:48:56.501000Z",
+        "distance_nm": 1.2
+      },
+      {
         "kind": "arrival",
         "method": "inferred",
         "id": "862d2e",
         "callsign": "JAL6717",
         "time_from": "2026-10-30T07:46:54.005000Z",
         "time_to": "2026-10-30T07:47:55.001000Z",
+        "distance_nm": 1.5
+      },
+      {
+        "kind": "departure",
+        "method": "inferred",
+        "id": "7806e9",
+        "callsign": "CDG4612",
+        "time_from": "2026-10-30T07:44:51.501000Z",
+        "time_to": "2026-10-30T07:47:24.502000Z",
         "distance_nm": 1.5
       },
       {
@@ -111,6 +147,15 @@
         "distance_nm": 1.4
       },
       {
+        "kind": "departure",
+        "method": "inferred",
+        "id": "71c534",
+        "callsign": "AAR713",
+        "time_from": "2026-10-30T07:40:44.500000Z",
+        "time_to": "2026-10-30T07:45:22.006000Z",
+        "distance_nm": 1.2
+      },
+      {
         "kind": "arrival",
         "method": "inferred",
         "id": "71c321",
@@ -118,6 +163,15 @@
         "time_from": "2026-10-30T07:42:16.500000Z",
         "time_to": "2026-10-30T07:43:19.501000Z",
         "distance_nm": 1.6
+      },
+      {
+        "kind": "departure",
+        "method": "inferred",
+        "id": "a54535",
+        "callsign": "GTI824",
+        "time_from": "2026-10-30T07:39:12.512000Z",
+        "time_to": "2026-10-30T07:41:14.500000Z",
+        "distance_nm": 1.5
       },
       {
         "kind": "arrival",

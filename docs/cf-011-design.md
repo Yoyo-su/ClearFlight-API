@@ -47,7 +47,7 @@ On the airport page, below the live map, a **"Recent movements"** list:
   - the provider's data time is within 60 s of the fetch time;
   - the data time is **newer** than the last processed poll for this airport (a repeated or stale timestamp is not a new poll);
   - the result isn't unusable (some targets are valid, or the feed is a fresh, empty answer).
-- **Failed fetches** (timeout, provider error, `quota_exhausted`, `busy`) and unusable results are recorded as **failed polls**. A failed poll **ends the watched window**, even if successful polls fall either side of it within 90 s.
+- **Failed fetches** (timeout, provider error, `quota_exhausted`, `busy`) and unusable results are recorded as **failed polls**. A failed poll **ends the watched window**, even if successful polls fall either side of it within 90 s. Since D-019 each aircraft's last fix is kept across the break (for 15 min) and pending arrivals are dropped, so only the gap rule can bridge it.
 - Only usable polls count as observations: for movements, for "absence" when confirming an inferred arrival, and for coverage counters.
 
 **Fix states** [r3: critique 1]:
@@ -58,7 +58,7 @@ On the airport page, below the live map, a **"Recent movements"** list:
 **Observed movements** (both sides seen):
 - **Departure:** the same aircraft has a **ground** fix at usable poll N and an **airborne** fix at usable poll N+1. **Arrival:** the reverse.
 - Polls N and N+1 must be **consecutive usable polls in one watched window**, at most 90 s apart.
-- **Across a short gap (owner decision, 2026-11-16, from P5 at RJBB):** receivers often lose an aircraft for 1–3 polls low over the runway. If an aircraft's last fix is **ground** and it is next seen **airborne** (or the reverse), with the polls between all usable, in the same watched window (no failed poll), and at most **120 s** between the two fixes, it is recorded as an **inferred** departure (or arrival). It is attributed at the ground fix as above, with `time_from`/`time_to` spanning the gap. "Observed" stays reserved for consecutive polls.
+- **Across a gap (owner decisions 2026-11-16 and D-019, 2026-12-24):** if an aircraft's last fix is **ground** and it is next seen **airborne** (or the reverse), at most **10 min** later, whether the polls between were missed or failed, it is recorded as an **inferred** departure (or arrival). It is attributed at the ground fix as above, with `time_from`/`time_to` spanning the gap. "Observed" stays reserved for consecutive polls in one window. The movement takes the newer fix's callsign, or the earlier fix's if that fix was airborne.
 - **Attributed fix:** the **ground fix** (the last ground fix for a departure, the first for an arrival).
 
 **Inferred movements** (fallback when there's no ground fix; **[V1]**, **[V3]**):
@@ -67,7 +67,7 @@ On the airport page, below the live map, a **"Recent movements"** list:
   - **close:** within 4 nm of the attributed airport's reference point (D-017; was 2 nm);
   - **climbing:** above +200 fpm.
 - **Late callsign (D-017):** a departure recorded without a callsign takes the first one the same aircraft sends within 5 min. A callsign is never replaced, or taken from a fix on the ground or after one.
-- **Go-around (D-017):** after an inferred arrival is withdrawn, being first seen climbing gives no departure for 10 min, even across a window break. A ground fix followed by an airborne one still does.
+- **Go-around (D-017, D-019):** an inferred arrival is withdrawn if the aircraft reappears airborne within 10 min, unless it was seen on the ground at or after the arrival. An aircraft remembered as airborne is never "first seen", so a go-around can't become a departure while it is remembered (15 min).
 - **Inferred arrival:** the aircraft is **last seen airborne** below 1,500 ft above field elevation, within 3.5 nm (D-017; was 2 nm) and **descending** (below −200 fpm), and is **absent from the next 2 consecutive usable polls in the same window**.
 - **Never inferred:**
   - at window edges;
@@ -118,7 +118,7 @@ Every key has a TTL: movements, windows and polls 6 h, refreshed on write; aircr
 - **Only then is the positions cache published.**
 - **If the detector fails** (Redis error or timeout), the poll is recorded as a **failed poll**, which ends the window, and the cache is still published for the map. A detector result that's lost in transit is also harmless: re-running the same poll is a no-op.
 - **Cache hits never run detection.**
-- **Partial state loss:** missing aircraft state or `last_poll` is treated as a window break, so no movements are inferred across it.
+- **Partial state loss:** missing aircraft state or `last_poll` is treated as a window break that also forgets every aircraft, so no movements are inferred across it.
 
 **As built** (2026-11-15, replaces the multi-key Lua design above; same guarantees): one JSON state key per (provider, airport) holds movements, aircraft state, windows and coverage counters, with a separate `:last` key holding `last_poll`. A Lua script writes both only if `:last` still equals the value read (compare-and-set), so a replayed or concurrent poll is a no-op. Retention (6 h) is trimmed on write and filtered on read; the key's TTL is 24 h. A missing or out-of-step `:last` is a window break (`ended_by: "state_lost"`). Detector failures are failed polls with `ended_by: "detector_error"`, and a storage failure `store_error`.
 

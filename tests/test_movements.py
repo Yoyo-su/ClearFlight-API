@@ -128,12 +128,11 @@ class TestRecorded:
         "RKSI: mixed, one movement per aircraft; no transition across a missed poll"
     )
     def test_rksi(self):
-        # Six aircraft vanish for a poll or more between their ground and air
-        # fixes: not consecutive (not observed), but inferred across the gap
-        # (spec §3, 2026-11-16).
+        # Aircraft vanish for a poll or more between their ground and air fixes:
+        # not consecutive (not observed), but inferred across the gap (§3, D-019).
         state, counts = self.replay("rksi", "RKSI")
         assert counts == {
-            ("departure", "inferred"): 3,
+            ("departure", "inferred"): 9,  # 6 bridged across 2-10 min (D-019)
             ("arrival", "observed"): 1,
             ("arrival", "inferred"): 9,
         }
@@ -169,10 +168,10 @@ class TestObserved:
         assert kinds(state) == [("arrival", "observed")]
         assert state["movements"][0]["distance_nm"] == 0.3
 
-    @pytest.mark.it("a gap over 90 s between the fixes is no movement")
+    @pytest.mark.it("a gap over 90 s between the fixes is not observed, only inferred")
     def test_gap(self):
         state = run(poll(0, target()), poll(2, target(state="air", alt=300)))
-        assert kinds(state) == []
+        assert kinds(state) == [("departure", "inferred")]
 
     @pytest.mark.it(
         "an unknown fix (no altitude) neither completes nor breaks a transition"
@@ -186,12 +185,12 @@ class TestObserved:
         )
         assert kinds(state) == [("departure", "observed")]
 
-    @pytest.mark.it("a failed poll between the fixes ends the window: no movement")
+    @pytest.mark.it("a failed poll between the fixes ends the window: never observed")
     def test_failed_poll(self):
         state = run(
             poll(0, target()), "provider_error", poll(0.5, target(state="air", alt=300))
         )
-        assert kinds(state) == []
+        assert kinds(state) == [("departure", "inferred")]  # bridged, never observed
         assert state["windows"][0]["ended_by"] == "provider_error"
 
     @pytest.mark.it("a stale provider answer is a failed poll")
@@ -236,49 +235,129 @@ class TestObserved:
         assert kinds(state) == [("arrival", "inferred")]
         assert state["movements"][0]["distance_nm"] == 0.4
 
-    @pytest.mark.it("allows up to 120 s across the gap, not more")
-    def test_gap_limit(self):
-        assert (
-            kinds(
-                run(
-                    poll(0, target()),
-                    poll(0.5),
-                    poll(1),
-                    poll(1.5),
-                    poll(2),
-                    poll(2.5, target(state="air", alt=300)),  # 150 s
-                )
-            )
-            == []
+    @pytest.mark.it("allows up to 10 minutes across the gap, not more (D-019)")
+    @pytest.mark.parametrize("minutes, found", [(1.5, True), (10, True), (10.5, False)])
+    def test_gap_limit(self, minutes, found):
+        polls = [poll(i / 2) for i in range(1, int(minutes * 2))]
+        state = run(
+            poll(0, target()), *polls, poll(minutes, target(state="air", alt=300))
         )
-        exactly = run(
-            poll(0, target()),
-            poll(0.5),
-            poll(1),
-            poll(1.5),
-            poll(2, target(state="air", alt=300)),
-        )
-        assert kinds(exactly) == [("departure", "inferred")]  # 120 s is allowed
+        assert kinds(state) == ([("departure", "inferred")] if found else [])
+
+    @pytest.mark.it(
+        "bridges failed polls too: the window ends, the aircraft is remembered"
+    )
+    def test_gap_failed_poll(self):
         state = run(
             poll(0, target()),
-            poll(0.5),
-            poll(1),
-            poll(1.5, target(state="air", alt=300)),
+            "provider_error",
+            "provider_error",
+            poll(3, target(state="air", alt=2000)),
         )
         assert kinds(state) == [("departure", "inferred")]
+        m = state["movements"][0]
+        assert (m["time_from"], m["time_to"]) == (at(0).isoformat(), at(3).isoformat())
+        assert state["windows"][0]["ended_by"] == "provider_error"
 
-    @pytest.mark.it("infers nothing across a failed poll (the window ended)")
-    def test_gap_failed_poll(self):
-        assert (
-            kinds(
-                run(
-                    poll(0, target()),
-                    "provider_error",
-                    poll(0.5, target(state="air", alt=300)),
-                )
-            )
-            == []
+    @pytest.mark.it("an aircraft seen before a failed poll isn't 'first seen' after it")
+    def test_known_after_break(self):
+        # Airborne, then a break, then climbing: not a take-off (first-seen rule).
+        state = run(
+            poll(0),
+            poll(0.5, target(state="air", alt=2500, vr=-700, lon_nm=-3.5)),
+            "busy",
+            poll(1),
+            poll(1.5, target(state="air", alt=2600, vr=1500, lon_nm=-3.6)),
         )
+        assert kinds(state) == []
+
+    @pytest.mark.it("still drops pending arrivals at a failed poll")
+    def test_pending_dropped(self):
+        descending = target(state="air", alt=400, vr=-700, lon_nm=1.2)
+        state = run(poll(0, descending), poll(0.5), "busy", poll(1), poll(1.5))
+        assert kinds(state) == []
+
+    @pytest.mark.it("forgets an aircraft not seen for 15 minutes")
+    def test_forgotten(self):
+        state = run(
+            poll(0, target()),
+            "busy",
+            poll(15.5),
+            poll(16, target(state="air", alt=300)),
+        )
+        assert kinds(state) == []
+
+    @pytest.mark.it("takes the other sighting's callsign when the newest has none")
+    @pytest.mark.parametrize(
+        "before, after, expected",
+        [
+            ("AAL2301", None, "AAL2301"),
+            (None, "UAL1", "UAL1"),
+            ("OLD1", "NEW2", "NEW2"),
+        ],
+    )
+    def test_callsign_from_either(self, before, after, expected):
+        landing = run(
+            poll(0, target(state="air", alt=300, lon_nm=2, callsign=before)),
+            poll(3, target(lon_nm=0.4, callsign=after)),
+        )
+        observed = run(
+            poll(0, target(state="air", alt=300, lon_nm=2, callsign=before)),
+            poll(0.5, target(lon_nm=0.4, callsign=after)),
+        )
+        for state in (landing, observed):
+            assert [m["callsign"] for m in state["movements"]] == [expected]
+
+    @pytest.mark.it("a departure never borrows the callsign sent on the ground")
+    def test_callsign_not_from_ground(self):
+        state = run(
+            poll(0, target(callsign="INBOUND1")),
+            poll(3, target(state="air", alt=2000, callsign=None)),
+        )
+        assert [(m["kind"], m["callsign"]) for m in state["movements"]] == [
+            ("departure", None)
+        ]
+
+    @pytest.mark.it("a landing seen on the ground stays when the aircraft flies again")
+    def test_touch_and_go(self):
+        state = run(
+            poll(0, target(state="air", alt=400, vr=-700, lon_nm=2)),
+            poll(4, target(lon_nm=0.4)),
+            poll(4.5, target(state="air", alt=300, vr=1500, lon_nm=0.5)),
+        )
+        assert kinds(state) == [("arrival", "inferred"), ("departure", "observed")]
+
+    @pytest.mark.it("ground evidence after an absence-inferred arrival keeps it")
+    def test_absent_arrival_then_ground(self):
+        state = run(
+            poll(0, target(state="air", alt=400, vr=-700, lon_nm=1.2)),
+            poll(0.5),
+            poll(1),
+            poll(3, target(lon_nm=0.4)),
+            poll(3.5, target(state="air", alt=300, vr=1500, lon_nm=0.5)),
+        )
+        assert kinds(state) == [("arrival", "inferred"), ("departure", "observed")]
+
+    @pytest.mark.it("a lost store forgets every aircraft (no bridge across it)")
+    def test_store_loss_forgets(self):
+        state = run(poll(0, target()))
+        mv.end_window(state, "state_lost")
+        state = run(poll(0.5, target(state="air", alt=300)), state=state)
+        assert kinds(state) == []
+
+    @pytest.mark.it(
+        "forgets aircraft older than 15 min before using them, even after failures"
+    )
+    def test_forgotten_before_use(self):
+        state = run(poll(0, target()), "busy", poll(15.5, target(state="air", alt=300)))
+        assert kinds(state) == []
+
+    @pytest.mark.it("never bridges backwards in time")
+    def test_no_reverse_bridge(self):
+        state = run(poll(0, target()))
+        state["aircraft"]["abc123"]["t"] = at(5).isoformat()  # a fix from the future
+        state = run(poll(1, target(state="air", alt=300)), state=state)
+        assert kinds(state) == []
 
     @pytest.mark.it(
         "drops a gap movement whose ground fix isn't attributed to the airport"
@@ -405,11 +484,11 @@ class TestInferred:
         [
             (2, []),
             (10.5, []),
-            (11.5, [("arrival", "inferred"), ("departure", "inferred")]),
+            (11.5, [("arrival", "inferred")]),
         ],
     )
     def test_go_around_after_break(self, minutes, expected):
-        # The arrival is inferred at 1 min; an aircraft back after 10 min is a new flight.
+        # Remembered as airborne (D-019), so never 'first seen' while remembered.
         state = run(
             poll(0, target(state="air", alt=700, vr=-700, lon_nm=-3)),
             poll(0.5),
@@ -475,7 +554,8 @@ class TestInferred:
             poll(0.5, self.climbing(callsign=None)),
             poll(4, target(callsign="NEXT3")),
         )
-        assert [m["callsign"] for m in state["movements"]] == [None]
+        departures = [m for m in state["movements"] if m["kind"] == "departure"]
+        assert [m["callsign"] for m in departures] == [None]
 
     @pytest.mark.it(
         "a known callsign is never replaced, and arrivals stay as they were"
@@ -520,8 +600,10 @@ class TestInferred:
             ("arrival", "NEXT3"),
         ]
 
-    @pytest.mark.it("the go-around block lasts 10 min from the withdrawal, not longer")
-    @pytest.mark.parametrize("minutes, found", [(11, False), (12, True)])
+    @pytest.mark.it(
+        "a remembered airborne aircraft is never 'first seen' until forgotten (15 min)"
+    )
+    @pytest.mark.parametrize("minutes, found", [(11, False), (16, False), (17.5, True)])
     def test_go_around_block_ends(self, minutes, found):
         state = run(
             poll(0, target(state="air", alt=700, vr=-700, lon_nm=-3)),
@@ -534,7 +616,9 @@ class TestInferred:
         )
         assert kinds(state) == ([("departure", "inferred")] if found else [])
 
-    @pytest.mark.it("a take-off seen from the ground still counts after a withdrawal")
+    @pytest.mark.it(
+        "after a go-around, a landing and take-off seen from the ground both count"
+    )
     def test_ground_evidence_after_withdrawal(self):
         state = run(
             poll(0, target(state="air", alt=700, vr=-700, lon_nm=-3)),
@@ -545,7 +629,7 @@ class TestInferred:
             poll(4.5),
             poll(5, self.climbing()),
         )
-        assert kinds(state) == [("departure", "inferred")]
+        assert kinds(state) == [("arrival", "inferred"), ("departure", "inferred")]
 
     @pytest.mark.it("arrival limits reach 3.5 nm, still below 1,500 ft above field")
     @pytest.mark.parametrize(
@@ -705,7 +789,9 @@ class TestStore:
         state = mv.read(fake_redis, "adsblol", "HOME", at(1))
         assert kinds(state) == [] and state["windows"][0]["ended_by"] == "state_lost"
 
-    @pytest.mark.it("records a failed poll, ending the window")
+    @pytest.mark.it(
+        "records a failed poll, ending the window; the aircraft is remembered"
+    )
     def test_failed_poll(self, fake_redis):
         mv.observe(fake_redis, "adsblol", "HOME", poll(0, target()))
         mv.record_failed_poll(fake_redis, "adsblol", "HOME", "quota_exhausted")
@@ -714,7 +800,8 @@ class TestStore:
         )
         state = mv.read(fake_redis, "adsblol", "HOME", at(1))
         assert (
-            kinds(state) == [] and state["windows"][0]["ended_by"] == "quota_exhausted"
+            kinds(state) == [("departure", "inferred")]
+            and state["windows"][0]["ended_by"] == "quota_exhausted"
         )
 
     @pytest.mark.it(

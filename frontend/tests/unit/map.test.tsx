@@ -482,7 +482,7 @@ describe("live map: recent movements (CF-011)", () => {
     await setOnScreen(true);
     await settle();
     const rows = within(movementsTable()).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(13);
+    expect(rows).toHaveLength(19);
     expect(rows[0]).toHaveTextContent("Arrival");
     expect(rows[0]).toHaveTextContent("JNA480");
     // Local airport time and UTC, both labelled (spec §1).
@@ -491,7 +491,7 @@ describe("live map: recent movements (CF-011)", () => {
       within(movementsTable()).getAllByText(
         /^Estimated \(the moment itself wasn.t seen\)$/,
       ).length,
-    ).toBe(12);
+    ).toBe(18);
     expect(
       within(movementsTable()).getAllByText(
         /^Observed \(seen on the ground and in the air\)$/,
@@ -500,6 +500,17 @@ describe("live map: recent movements (CF-011)", () => {
     expect(
       within(section()).getByText(/not an official departures board/),
     ).toBeInTheDocument();
+  });
+
+  it("shows the whole time range of an estimated movement bridged across a gap", async () => {
+    layers.movements = () => fixture("movements-rksi-mixed");
+    await renderMap();
+    await setOnScreen(true);
+    await settle();
+    const row = within(movementsTable()).getByText("KAL9313").closest("tr");
+    expect(row).toHaveTextContent(/between 07:42 .*\(07:42 UTC\) and 07:52 .*\(07:52 UTC\)/);
+    const short = within(movementsTable()).getByText("JNA480").closest("tr");
+    expect(short).not.toHaveTextContent(/between/);
   });
 
   it("says the list isn't complete, claims no validation, and shows when it watched", async () => {
@@ -511,7 +522,7 @@ describe("live map: recent movements (CF-011)", () => {
     expect(within(section()).queryByText(/experimental|validated/i)).toBeNull();
     expect(
       within(section()).getByText(
-        /Watched .*–.*\. Movements outside these times aren't known\./,
+        /Watched .*–.*\. Movements outside these times aren't known, though an estimated one can span a gap of up to 10 minutes\./,
       ),
     ).toBeInTheDocument();
   });
@@ -533,7 +544,7 @@ describe("live map: recent movements (CF-011)", () => {
     await renderMap();
     await setOnScreen(true);
     await settle();
-    expect(within(movementsTable()).getAllByRole("row")).toHaveLength(14);
+    expect(within(movementsTable()).getAllByRole("row")).toHaveLength(20);
     await settle(6 * 60 * 60_000 + 60_000);
     expect(
       within(movementsTable()).queryByText("JJA8906"),
