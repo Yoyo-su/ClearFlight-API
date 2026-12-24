@@ -234,19 +234,18 @@ class TestSigns:
         ]
         assert s["status"] == "unknown"
 
-    @pytest.mark.it(
-        "2+ go-arounds in the last 30 min score +1 (hand review passed, §8.3)"
-    )
+    @pytest.mark.it("once scored, 2+ go-arounds in the last 30 min score +1 (§8.3)")
     @pytest.mark.parametrize("n, status, points", [(1, "absent", 0), (2, "present", 1)])
-    def test_go_arounds(self, n, status, points):
+    def test_go_arounds(self, monkeypatch, n, status, points):
+        monkeypatch.setattr(dz, "GO_AROUNDS_SCORED", True)
         s = by_kind(dz.evaluate(state(go_arounds=n), NOW, OTHER, None))["go_arounds"]
         assert (s["status"], s["points"], s["scored"]) == (status, points, True)
 
     @pytest.mark.it(
-        "unscored go-arounds would be shown but neither score nor count as a measurement"
+        "go-arounds are shown but neither score nor count as a measurement (v0.1)"
     )
     def test_go_arounds_unscored(self, monkeypatch):
-        monkeypatch.setattr(dz, "GO_AROUNDS_SCORED", False)
+        assert dz.GO_AROUNDS_SCORED is False  # until the owner decides (§3a)
         r = dz.evaluate(state(go_arounds=3), NOW, OTHER, None)
         s = by_kind(r)["go_arounds"]
         assert (s["status"], s["points"], s["scored"], r["level"]) == (

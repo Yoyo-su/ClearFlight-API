@@ -35,8 +35,8 @@
         "kind": "go_arounds",
         "status": "absent",
         "points": 0,
-        "basis": "0 go-arounds in the last 30 min",
-        "scored": true
+        "basis": "0 go-arounds in the last 30 min (shown for information, not scored yet)",
+        "scored": false
       },
       {
         "kind": "low_traffic",

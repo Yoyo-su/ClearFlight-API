@@ -30,7 +30,10 @@ TAXI_AMBER_MIN, TAXI_RED_MIN = 25, 40
 GA_PERIOD = timedelta(minutes=30)
 GA_WATCHED = timedelta(minutes=25)
 GA_PRESENT = 2
-GO_AROUNDS_SCORED = True  # §8.3: hand review passed 2026-12-25 (3 of 3 real)
+# §8.3/§3a: the hand review found 3 of 3 real, but the rate bar is met only
+# when pooled over all recordings (0.3 per 100 arrivals), not per recording
+# (1.9 and 3.2 per 100): information only until the owner decides.
+GO_AROUNDS_SCORED = False
 TRAFFIC_PERIOD = timedelta(minutes=60)
 TRAFFIC_MIN_DAYTIME = timedelta(minutes=45)
 TRAFFIC_MIN_EXPECTED = 10
