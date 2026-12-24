@@ -14,7 +14,7 @@ Recent departures and arrivals on the airport map, detected from live positions 
   - done 2026-12-23: the `validation` field is gone; labels are observed and estimated (API, UI, fixtures);
   - optional: a proposal for the 2–8 min ground-to-air gap (most KSFO and KDFW misses), tested on the kept recordings;
   - the follow-up PR.
-- **Open before CF-012:** its eligibility rule (plan v1.3 §0b).
+- **CF-012 decided (D-020, plan v1.4):** a delay light and score from live signs of delays; no eligibility rule, no baselines. Next: its design.
 
 ## Previous: CF-010 Airport map (merged, PR #26)
 - **Reviews:**

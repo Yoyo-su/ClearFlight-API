@@ -1,6 +1,6 @@
-# ClearFlight — Development Plan v1.3
+# ClearFlight — Development Plan v1.4
 
-**Status:** **v1.3 approved by the owner 2026-12-23** (no board validation of movements, §0b, P5″, D-018). v1.2 was approved 2026-11-16 (movement validation by coverage class, §0a, P5′). v1.1 was approved 2026-11-09 (r3 with decisions P1–P6, §11; revised after the Codex design critique of r2, §13).
+**Status:** **v1.4 approved by the owner 2026-12-24** (CF-012 is a delay light and score from live signs, §0c, P7, D-020). v1.3 was approved 2026-12-23 (no board validation of movements, §0b, P5″, D-018). v1.2 was approved 2026-11-16 (movement validation by coverage class, §0a, P5′). v1.1 was approved 2026-11-09 (r3 with decisions P1–P6, §11; revised after the Codex design critique of r2, §13).
 **Date:** 8 November 2026 (v1.0: 18 October 2026, in git history up to `d379dd6`)
 **Repository:** https://github.com/Yoyo-su/ClearFlight-API
 **Product name:** ClearFlight ("Airport weather, explained")
@@ -20,6 +20,15 @@
 | Roadmap | CF-001–CF-007 | CF-001–CF-005 done; cleanup done (PRs #20–#22); **Phase 2: CF-008–CF-013** (forecast first); then CF-006, CF-007 only after all of Phase 2 (§5) |
 
 Phase 1 (CF-001 to CF-005) is complete and merged. Its scope, contract and decisions stay as recorded in D-001 to D-009 and `docs/API.md`.
+
+## 0c. Changes in v1.4 (2026-12-24)
+| Area | v1.3 | v1.4 |
+|---|---|---|
+| CF-012 signals | traffic rate vs a baseline from OpenSky historical flights, plus holding and go-arounds | **a delay light and score** from live signs of delays: holding, long taxi-out or departure queue, go-arounds, FAA delay programmes (US), and traffic far below a typical rate (D-020) |
+| Baselines | hourly counts from OpenSky historical flights | **none**; the only reference is a static file of published yearly movement totals, used for the "far below typical" sign |
+| CF-012 eligibility | open | **none needed:** each airport scores from the signs it can show, and is grey when not watched long enough |
+
+Why: the owner wants the app to show what is happening now. Lighter traffic doesn't mean delays (they often build at normal or peak traffic), so the light is driven by signs of delays rather than a traffic rate, and nothing is collected.
 
 ## 0b. Changes in v1.3 (2026-12-23)
 | Area | v1.2 | v1.3 |
@@ -99,9 +108,9 @@ FastAPI (/v1)
   ├─ movements service: airborne/landing transitions within the airport area,
   │     recent movements + collection-window metadata kept in Redis (short TTL, e.g. 6 h)
   │     (positions are polled only while someone views the airport: no background collection, P6)
-  ├─ baselines: hourly movement counts from OpenSky historical flights (nightly-batch
-  │     data, previous days), cached; no own database
-  ├─ disruption service: rate vs baseline, holding, go-arounds  (heuristic, versioned)
+  ├─ typical traffic: static file of published yearly movement totals (D-020)
+  │     (source and year per airport); no collection, no own database
+  ├─ disruption service: delay light + score from live signs (heuristic, versioned)
   ├─ FAA NAS Status adapter (US airports)                  ── free
   └─ schedules adapter: AeroDataBox free tier (on-demand only, cached ≤ 7 days, attributed)
         │
@@ -120,13 +129,13 @@ Principles carried over from Phase 1:
 - **FAA NAS Status:** cached, polled at most every few minutes.
 
 **Completeness rule for traffic-based signals.** A movement count is valid only for a window with **continuous collection**, which is recorded as coverage metadata: poll times, gaps, provider errors and quota stops.
-- A disruption signal from the current hour needs at least 90% of the window covered with no gap over 5 minutes (thresholds to confirm in CF-012). Otherwise the signal is `unknown`.
+- A sign from the current window needs enough watching (thresholds to set in CF-012). Otherwise it is `unknown`, and with no known sign the light is grey.
 - Cold starts, restarts, outages and quota exhaustion make the window incomplete.
-- The current count and its baseline must use **the same movement definition and source type**: either both from live-position detection, or a validated adjustment between the live detector and the provider's historical flights. Otherwise the rate signal is `unknown`.
-- Tests cover gaps, cold starts, quota stops and source mismatch.
+- The "traffic far below typical" sign compares seen movements with a published yearly average, so it only counts when far below (margin set in CF-012) and is never the only reason for red.
+- Tests cover gaps, cold starts and quota stops.
 
 **No background collection (owner decision P6, 2026-11-09):** positions are polled only while someone views an airport, shared through the cache.
-- The traffic-rate signal (movements vs the usual rate) is therefore valid only when the current window is complete under the rule above. That usually means someone has watched the airport for the whole window, so the signal will **often be `unknown`**, and that's expected.
+- The delay light is therefore grey whenever the airport hasn't been watched long enough, and that's expected.
 - Holding and go-around signals work from what is observed while the page is open.
 - Revisit background collection only with a licensed or permitted source and a budget (a plan increment).
 
@@ -177,7 +186,7 @@ Estimates assume 5–10 h/week. They are rough planning figures, refined in each
 | **CF-009 Flight positions** | Positions adapter (OpenSky, adsb.lol alternative behind one interface), credit budget, cache; `/aircraft` endpoint | 8–10 h | Recorded fixtures pass; live dev probe shows aircraft at all three pilot airports; budget enforced |
 | **CF-010 Airport map** | Map page/section (map library + tiles per RQ-003), aircraft and weather layers, polling only while visible, attribution | 8–12 h | Desktop/mobile e2e with axe; no polling in background tabs; honest empty/limit states |
 | **CF-011 Observed movements** | Movement detection from positions (polled while viewed), coverage metadata, Redis short-term store, `/movements`, UI list | 10–12 h | Detection tests on recorded tracks; coverage-gap tests; P5 thresholds checked against airport boards for a busy hour per pilot airport |
-| **CF-012 Disruption signals** | Baselines from historical flights, rate/holding/go-around signals (heuristic v0.1, versioned), FAA NAS adapter, `/disruption`, UI | 12–16 h | Deterministic signal tests; KJFK FAA events; non-US shows `not_applicable` for FAA; no "delay prediction" wording |
+| **CF-012 Disruption signals** | Delay light (green/amber/red/grey) and score from live signs: holding, taxi-out/queue, go-arounds, FAA NAS programmes (US), traffic far below typical (static yearly totals); heuristic v0.1, versioned, starting points tuned on recordings; `/disruption`, UI | 12–16 h | Deterministic signal tests; KJFK FAA events; non-US shows `not_applicable` for FAA; worded as "signs of delays", never "delay prediction" |
 | **CF-013 Flight lookup + best-effort delays** | AeroDataBox adapter (quota model, single-flight, cache, attribution), flight-instance matching (number/callsign, local date, route, time window), `/flights/{number}`, UI | 10–14 h | Quota/rate never exceeded in concurrency tests; delay only for same-event times; tests for taxi offsets, repeated numbers, multi-leg and codeshares; "partial" label |
 | **CF-006 Public deployment** | as v1.0, plus the **data-licence gate** (§8); only after CF-008–CF-013 are all done (P2) | 8–10 h | v1.0 checklist + gate passed |
 | **CF-007 Traveller validation** | as v1.0, now including flight features | 6–8 h | as v1.0 |
@@ -197,7 +206,7 @@ Each milestone follows the Phase 1 workflow: its own design or plan; a CORMORANT
 - **Map:** aircraft near each pilot airport render on desktop and mobile; source, age and attribution are visible; no requests from background tabs.
 - **Movements (v1.3, P5″, D-018):** observed movements are shown as observed and inferred ones as estimated; the app claims neither a found rate nor completeness. Detection changes are tested on recorded tracks. *Superseded v1.2 text:* detection is validated **per coverage class** at 4 sample airports per class (2 calibration, 2 held out), at least 3 busy hours each, against each sample's published board captured automatically. Pass: at least 90% found, at most 5% false on identified detections, and at most 10% worst-case false (unidentified counted as false); a coincidental-match rate of at most 1%. An airport shows its class's figures only while its own measured coverage (including callsign mix and conversion measures) fits the class and is current; otherwise its movements are "experimental" with no traffic-rate signal. Details: [proposal r4](movement-confidence-proposal.md).
 - **Forecasts:** forecast periods are labelled as forecast; the observed and forecast indices are visually distinct.
-- **Disruption signals:** they never use "delay prediction" or safety wording; they show their basis; an unknown baseline gives "unknown".
+- **Disruption signals (D-020):** the light says "signs of delays", never "delay prediction" or safety wording; it shows which signs caused it; without enough watching it is grey.
 - **Flight lookup:** quota exhaustion degrades to a clear state; delays are labelled partial.
 - **Data licences:** see §8.
 
@@ -207,7 +216,7 @@ Each milestone follows the Phase 1 workflow: its own design or plan; a CORMORANT
 |---|---|---|---|
 | Aviation Weather Center (METAR, TAF) | Weather, forecast | $0 | US government data |
 | OurAirports | Airport catalogue | $0 | Public domain |
-| OpenSky Network REST | Positions, historical flights (baselines) | $0 | "Non-profit research and educational use only"; **any operational use in a live product needs a written licence** (owner read the terms, 2026-11-08). **Development/educational use only** (owner decision) |
+| OpenSky Network REST | Positions (historical flights no longer planned, D-020) | $0 | "Non-profit research and educational use only"; **any operational use in a live product needs a written licence** (owner read the terms, 2026-11-08). **Development/educational use only** (owner decision) |
 | adsb.lol | Positions (alternative) | $0 | Public API, ODbL 1.0 (attribution, share-alike on derived databases); keys announced, limits dynamic |
 | FAA NAS Status | US airport events | $0 | Public; endpoint/terms to re-verify |
 | AeroDataBox (RapidAPI free) | Scheduled times for lookups | $0 (400 units/month) | Attribution required; cache ≤ 7 days; commercial use generally needs a paid plan |
@@ -252,6 +261,7 @@ Revisit after Phase 2 and, ideally, traveller feedback:
 - **P5′ (2026-11-16):** P5's thresholds apply per coverage class, not per pilot airport (§0a, §7). No airport has special status; ATC-callsign-dominated airports stay unknown until a test shows callsign format doesn't change accuracy; the worst-case false cap is 10%. **Superseded by P5″ (2026-12-23).**
 - **P5″ (2026-12-23):** no board validation of movements (D-018). Observed movements are accepted as real, inferred ones are labelled estimated, and no completeness is claimed. CF-012's eligibility is reopened.
 - **P6 (2026-11-09):** no background collection; positions are polled only while viewed, so traffic-rate signals are often `unknown` (§3).
+- **P7 (2026-12-24):** CF-012's light shows signs of delays now (holding, taxi-out, go-arounds, FAA programmes, very low traffic), not a traffic rate; no baselines, no collection (D-020).
 - Still to decide later: map tiles (RQ-003, in CF-010) and an adsb.lol key (before CF-006).
 
 ## 12. Change policy
