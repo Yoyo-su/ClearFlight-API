@@ -1,6 +1,6 @@
 # CF-012 delay light — design spec (draft for owner approval)
 
-**Status:** r3, draft for the owner, 2026-12-24. Not built. r2 and r3 follow two rounds of Codex design critique (§10).
+**Status:** r3, **approved by the owner 2026-12-24** with the recommended answers to §8. Not yet built. r2 and r3 follow three rounds of Codex design critique (§10).
 **Sources:** D-020 and plan v1.4 (§0c, §3, §5 CF-012, §7, P6, P7); D-018 (no completeness claim); D-019 (gap bridging); CF-011 design (detector, windows, coverage); measurements on the kept recordings (§2).
 
 ## 1. What the user gets
@@ -54,7 +54,7 @@ Each sign is **present** (with points), **absent** (0), **unknown** (can't be ju
 **Light:**
 - **Grey** unless at least one local sign is **absent or present** (measurable). Unknown everywhere means grey, however long it was watched. So green always means something was measured and found calm.
 - Otherwise score 0 green, 1–2 amber, 3+ red. Very low traffic alone can't make red.
-- **FAA at an unwatched or not-visible US airport:** owner decision §8.2. Plan §7 currently says "without enough watching it is grey", so as written the light stays grey and the FAA item shows below it as text.
+- **FAA at an unwatched or not-visible US airport (§8.2):** the light stays grey (plan §7) and the FAA item shows as text below it.
 
 **Circling:** for each aircraft, keep the **signed** change in track between consecutive airborne fixes as timestamped increments for the last 10 min (each pair at most 90 s apart, both with a track, both above 2,000 ft above field elevation). A circle is a net turn of 360° in one direction within any 10-min span of those increments. A gap over 90 s, a missing track, a fix at or below 2,000 ft above the field, or a ground fix clears the increments; a reversal of more than 90° net clears those before it. The circle is attributed to this airport if its mean position is closer to this airport than to any other catalogue airport with scheduled service (OurAirports `scheduled_service`), within the 25 nm area. Each aircraft counts once per 20 min.
 
@@ -109,11 +109,11 @@ Acceptance before it scores: synthetic positive and negative tests pass, and **e
 - Recordings: each kept KDFW, KSFO and WSSS recording replays to a recorded expected light per 30-min step (golden file), and none is red.
 - UI unit and e2e: each light, grey reasons, the basis line, the disclaimer, and a check that no string says "predict".
 
-## 8. Open points for the owner
-1. **Thresholds and points** in §3: starting points from these hours; revisited after the first recording of a disrupted hour.
-2. **FAA at an unwatched US airport:** (a) the light stays grey and the FAA item shows as text below it (current plan §7 wording; recommended, simplest and consistent); or (b) the light shows the FAA item (an amended §7).
-3. **Go-arounds:** score them only after the §3a review passes (recommended), or leave them out of v0.1.
-4. **Uncertain taxi-out** (bridged take-offs, gaps): not measured (recommended), or scored conservatively.
+## 8. Owner decisions (2026-12-24, recommended answers taken)
+1. **Thresholds and points:** §3 as written, as starting points; revisited after the first recording of a disrupted hour.
+2. **FAA at an unwatched US airport:** the light stays grey and the FAA item shows as text below it.
+3. **Go-arounds:** scored only after the §3a review passes; until then shown as information.
+4. **Uncertain taxi-out** (bridged take-offs, gaps): not measured.
 
 ## 9. Risks
 - **Holding outside the area:** holds at many hubs sit 20–40 nm out, beyond the 25 nm area; those aren't seen. Circles inside the area near another airport are attributed by distance, which can still err between close airports.
