@@ -67,12 +67,13 @@ class TestEndpoint:
         }
 
     @pytest.mark.it(
-        "reads the window after the FAA fetch, so a slow fetch can't extend it"
+        "reads the clock after the FAA fetch and the store read, so neither extends the window"
     )
     def test_clock_after_fetch(self, store, faa_feed):
         save(store, "KJFK", state(movements=30, now=NOW - timedelta(seconds=88)))
         with mock.patch.object(cache, "redis_client", store), mock.patch(
-            "app.api.disruption.utc_now", side_effect=[NOW, NOW + timedelta(seconds=5)]
+            "app.api.disruption.utc_now",
+            side_effect=[NOW, NOW, NOW + timedelta(seconds=5)],  # FAA, store, light
         ):
             body = TestClient(app).get("/v1/airports/KJFK/disruption").json()
         assert body["level"] == "grey" and body["grey_reason"] == "not_watched"

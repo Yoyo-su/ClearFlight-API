@@ -160,3 +160,7 @@ Round 2 report: `~/codex-reviews/ClearFlight-API-cf012-critique-r2-20261224T1213
   - circling is not measured (unknown) without a field elevation;
   - with Redis down, each process still fetches the FAA feed at most once per 5 min;
   - three tests that passed for the wrong reason were rewritten.
+- **Code review r3** (scoped, last round; `~/codex-reviews/ClearFlight-API-cf012-build-r3-20261224T143457Z.md`; 0 High, 1 Medium plus 2 partly fixed, all accepted and fixed; no further round under the rule):
+  - the clock is read after both the FAA fetch and the store read;
+  - the per-process FAA limit is taken under a lock;
+  - with Redis down, a process keeps its last good FAA feed (counted until 15 min old) instead of showing FAA unknown.

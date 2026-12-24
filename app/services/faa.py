@@ -10,6 +10,7 @@ strongest (a stop or whole-airport closure +3, else a programme or a delay of
 
 import logging
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -33,6 +34,8 @@ DECLARED_ENCODING = re.compile(r"""^\s*<\?xml[^>]*encoding\s*=\s*["']([^"']+)["'
 UTF8 = {"utf-8", "utf8", "us-ascii", "ascii"}
 ATTEMPT_KEY = "faa:nas-status:attempt"  # at most one upstream attempt per 5 min
 _local_attempt: float | None = None  # monotonic time, used only if Redis is down
+_local_lock = threading.Lock()
+_local_feed: dict | None = None  # this process's last good feed
 DELAY_MIN = 15  # minutes: a general arrival/departure delay counts from here
 
 STOP, PROGRAMME, DELAY, CLOSURE = "ground_stop", "delay_programme", "delay", "closure"
@@ -202,7 +205,10 @@ def status(now: datetime) -> dict | None:
     A failed refresh keeps the cached copy, which stops counting once it is
     15 minutes old.
     """
-    cached = check_cache(CACHE_KEY)
+    global _local_feed
+    # If Redis is down nothing is cached there, so keep this process's last
+    # good copy instead (it is shown until it is 15 minutes old).
+    cached = check_cache(CACHE_KEY) or _local_feed
     if cached and now - datetime.fromisoformat(cached["fetched_at"]) < REFRESH:
         return cached
     if not may_attempt():
@@ -212,6 +218,7 @@ def status(now: datetime) -> dict | None:
     except FaaError as e:
         logger.warning("FAA status unavailable: %s", e)
         return cached
+    _local_feed = feed
     cache_response(CACHE_KEY, feed, CACHE_TTL_S)
     return feed
 
@@ -230,14 +237,15 @@ def may_attempt() -> bool:
     except redis.RedisError:
         # Redis is down: limit this process instead (one attempt per 5 min).
         global _local_attempt
-        now = time.monotonic()
-        if (
-            _local_attempt is not None
-            and now - _local_attempt < REFRESH.total_seconds()
-        ):
-            return False
-        _local_attempt = now
-        return True
+        with _local_lock:  # concurrent requests: only one may pass
+            now = time.monotonic()
+            if (
+                _local_attempt is not None
+                and now - _local_attempt < REFRESH.total_seconds()
+            ):
+                return False
+            _local_attempt = now
+            return True
 
 
 def strongest(feed: dict | None, faa_code: str | None, now: datetime) -> dict:

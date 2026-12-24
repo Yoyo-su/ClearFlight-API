@@ -252,6 +252,8 @@ class TestStatus:
         self.redis = fakeredis.FakeStrictRedis(decode_responses=True)
         monkeypatch.setattr(cache, "redis_client", self.redis)
         self.cache = {}
+        monkeypatch.setattr(faa, "_local_attempt", None)
+        monkeypatch.setattr(faa, "_local_feed", None)
         monkeypatch.setattr(faa, "check_cache", lambda k: self.cache.get(k))
         monkeypatch.setattr(
             faa, "cache_response", lambda k, v, ttl: self.cache.__setitem__(k, v)
@@ -309,6 +311,51 @@ class TestStatus:
         assert not faa.may_attempt()
         clock[0] += 2
         assert faa.may_attempt()
+
+    @pytest.mark.it("with Redis down, concurrent requests still make only one attempt")
+    def test_attempt_cap_concurrent(self, monkeypatch):
+        import threading
+
+        import redis
+
+        class Down:
+            def set(self, *a, **k):
+                raise redis.ConnectionError()
+
+        from app.services import cache
+
+        monkeypatch.setattr(cache, "redis_client", Down())
+        results = []
+        with faa._local_lock:  # another request is between its check and claim
+            t = threading.Thread(target=lambda: results.append(faa.may_attempt()))
+            t.start()
+            t.join(0.2)
+            assert t.is_alive() and results == []  # waits instead of racing
+        t.join(2)
+        assert results == [True] and not faa.may_attempt()
+
+    @pytest.mark.it("with Redis down, keeps showing this process's last good feed")
+    def test_redis_down_keeps_feed(self, monkeypatch):
+        import redis
+
+        class Down:
+            def set(self, *a, **k):
+                raise redis.ConnectionError()
+
+        from app.services import cache
+
+        monkeypatch.setattr(cache, "redis_client", Down())
+        monkeypatch.setattr(faa, "check_cache", lambda k: None)
+        monkeypatch.setattr(faa, "cache_response", lambda *a: None)
+        monkeypatch.setattr(
+            faa.requests, "get", lambda *a, **k: Response(200, LIVE.read_bytes())
+        )
+        now = datetime.now(timezone.utc)
+        first = faa.status(now)
+        monkeypatch.setattr(
+            faa.requests, "get", lambda *a, **k: pytest.fail("refetched")
+        )
+        assert first and faa.status(now + timedelta(minutes=1)) == first
 
     @pytest.mark.it(
         "a request finding another's attempt in progress returns the cached copy"

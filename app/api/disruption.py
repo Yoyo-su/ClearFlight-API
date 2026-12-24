@@ -28,13 +28,17 @@ def disruption_query(code: str) -> dict:
         "elevation_ft": airport.elevation_ft,
     }
     feed = faa.status(utc_now()) if airport.country_code == "US" else None
-    now = utc_now()  # after the FAA fetch, which may take a few seconds
     state = None
     try:
         provider = positions_service.get_provider()
-        state = movements.read(cache.redis_client, provider.name, airport.code, now)
+        state = movements.read(
+            cache.redis_client, provider.name, airport.code, utc_now()
+        )
     except (ProviderDisabled, redis.RedisError):
         state = None  # nothing watched can be read: local signs are unknown
+    # Read the clock after the FAA fetch and the store read, which may take a
+    # few seconds: the window must still be open now (§3).
+    now = utc_now()
     body = disruption.evaluate(state, now, info, feed)
     faa_item = next(s["item"] for s in body["signs"] if s["kind"] == "faa")
     return {
