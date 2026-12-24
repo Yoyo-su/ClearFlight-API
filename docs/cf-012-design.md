@@ -58,11 +58,13 @@ Each sign is **present** (with points), **absent** (0), **unknown** (can't be ju
 
 **Circling:** for each aircraft, keep the **signed** change in track between consecutive airborne fixes as timestamped increments for the last 10 min (each pair at most 90 s apart, both with a track, both above 2,000 ft above field elevation). A circle is a net turn of 360° in one direction within any 10-min span of those increments. A gap over 90 s, a missing track, a fix at or below 2,000 ft above the field, or a ground fix clears the increments; a reversal of more than 90° net clears those before it. The circle is attributed to this airport if its mean position is closer to this airport than to any other catalogue airport with scheduled service (OurAirports `scheduled_service`), within the 25 nm area. Each aircraft counts once per 20 min.
 
-**Taxi-out:** needs runway positions (OurAirports `runways.csv`, imported with the catalogue).
-- **Parked** = ground speed under 3 kt on every fix for 5+ min, fixes at most 90 s apart, more than 0.3 nm from every runway centreline, and either the aircraft's first still spell in the window or 15+ min long. So a hold short or a queue near a runway isn't parking, and a queue stop elsewhere only resets taxi-out if it lasts 15 min (it can then only under-score).
-- **Taxi-out** = from the end of the last parked spell to take-off. The take-off must be an **observed** departure (ground and air fixes at consecutive polls, so its time is known to 90 s); D-019 bridged departures are excluded, not estimated.
-- The parked spell and the take-off must be in the **current window**, with no ground-fix gap over 3 min between them and ground speed present on the parked fixes; otherwise the departure isn't measured.
-- Stops near a runway (queues) stay inside the taxi-out, so a long queue raises it.
+**Taxi-out** (r4, changed during the build; see §11): needs runway positions (OurAirports `runways.csv`, imported with the catalogue).
+- **Start** = whichever applies last:
+  - the aircraft **first appears on the ground during the current window**, more than 0.15 nm from every runway centreline (its transponder usually comes on at pushback); aircraft present when the window began aren't timed this way;
+  - the end of a **parked** spell: ground speed under 3 kt for 5+ min, ground fixes at most 3 min apart, more than 0.15 nm from every runway centreline, and either the aircraft's first still spell (seen still when it appeared) or 15+ min long. An aircraft first seen already taxiing needs 15 min.
+- **End** = the last ground fix of an **observed** departure (ground and air fixes at consecutive polls); D-019 bridged departures aren't timed.
+- Start and end must be in the **current window**, with no ground-fix gap over 3 min between them.
+- Stops near a runway (queues) and short taxiway stops stay inside the taxi-out, so a long queue raises it.
 
 **3a. Go-around (accepted only after review):** one aircraft, airborne throughout, every fix pair at most 90 s apart, with numeric altitude, vertical rate and track, at an airport with a known field elevation:
 - at least two consecutive fixes descending at 300 fpm or more, the second under 800 ft above the field and within 3 nm, aligned within 30° of a runway heading;
@@ -132,3 +134,9 @@ Round 2 report: `~/codex-reviews/ClearFlight-API-cf012-critique-r2-20261224T1213
 - **Medium:** traffic counted over 6 h of kept movements against a 12-h expectation → both over the last 60 min. One turn sum couldn't do a rolling 10-min circle → timestamped increments.
 - **Round 3** (`~/codex-reviews/ClearFlight-API-cf012-critique-r3-20261224T121424Z.md`): all round-2 findings resolved; one new High: at dawn, visibility from the night hour could vouch for blind daytime minutes and score low traffic → visibility, counting and expectation all use the same daytime minutes, with at least 45 of them. Fixed after the last allowed round, without a fourth.
 - **Partly resolved items:** parked spells need continuity and only reset on a first or 15-min stop; dropping below 2,000 ft clears turns; boundary movements count by `time_to`; whole-airport closures defined.
+
+
+## 11. Changes during the build (r4, 2026-12-25)
+- **Taxi-out start:** on the recordings, aircraft were almost never seen parked (transponders usually come on at pushback), so r3's rule timed 0-4 departures per recording. r4 also starts the taxi when an aircraft first appears on the ground during the watch, away from runways: 12-65 timed per KDFW/KSFO recording. The runway distance is 0.15 nm, not 0.3 (KDFW terminals sit 0.29-0.35 nm from a centreline; hold-short lines and queues within about 0.1 nm), and parked fixes may be up to 3 min apart.
+- **Observed on the recordings** (rolling 30-min medians every 5 min): KDFW 4-19.5 min, never 25+; KSFO 2026-12-21 8-13.75; KSFO 2026-12-20 18-26 min, 25+ in 5 of 24 steps (amber for about 25 min). Whether that afternoon had delays wasn't checked.
+- **FAA ground stops and programmes** count while listed in a fresh feed (the FAA removes them when they end); only closures carry parsed effective times.

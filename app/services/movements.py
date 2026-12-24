@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from app.services.positions import FeedResult, Target, distance_nm
+from app.services import signs
 
 """
 Movement detection from live positions (CF-011 design r3 §3-§5).
@@ -59,6 +60,9 @@ class AirportContext:
     neighbours: tuple[
         Place, ...
     ]  # every catalogue airport within ~10 nm, incl. this one
+    scheduled_nearby: tuple[
+        Place, ...
+    ] = ()  # scheduled-service airports within 50 nm (CF-012 circles)
 
 
 def iso(t: datetime) -> str:
@@ -386,6 +390,16 @@ def detect(state: dict, result: FeedResult, ctx: AirportContext) -> dict:
                     )
                 state["pending"].pop(target_id)
 
+    # Signs of delays (CF-012): taxi-out ends at an observed departure's last
+    # ground fix (its take-off is known to 90 s; bridged ones aren't timed).
+    departures = {
+        m["id"]: parse(m["time_from"])
+        for m in state["movements"]
+        if m["kind"] == "departure"
+        and m["method"] == "observed"
+        and m["time_to"] == iso(t)
+    }
+    signs.update(state, result, ctx, first_of_window, departures)
     trim(state, t)
     return state
 
@@ -479,6 +493,7 @@ STATE_TTL_S = int(
     COVERAGE_TTL.total_seconds()
 )  # contents are trimmed to 6 h at every write
 NEIGHBOUR_NM = 10.0
+SCHEDULED_NM = 50.0  # CF-012: circles go to the nearest scheduled airport
 
 # Compare-and-set on the last processed poll: KEYS state, last; ARGV expected
 # last ("" for none), new state JSON, new last, ttl. Returns 1 if applied.
@@ -509,12 +524,21 @@ def context_for(code: str) -> AirportContext | None:
         if distance_nm(airport.latitude, airport.longitude, a.latitude, a.longitude)
         <= NEIGHBOUR_NM
     )
+    scheduled = tuple(
+        Place(a.code, a.latitude, a.longitude)
+        for a in catalogue.airports
+        if a.scheduled
+        and a.code != airport.code
+        and distance_nm(airport.latitude, airport.longitude, a.latitude, a.longitude)
+        <= SCHEDULED_NM
+    )
     ctx = AirportContext(
         airport.code,
         airport.latitude,
         airport.longitude,
         airport.elevation_ft,
         neighbours,
+        scheduled,
     )
     _contexts[code] = ctx
     return ctx
